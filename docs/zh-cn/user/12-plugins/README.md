@@ -19,7 +19,7 @@ LiteGate 采用 **编译期注册表（Compile-Time Registry）** 插件架构�
 | **运维与交付** | ❌ 交付时需要携带一堆 `.so` 动态库文件，存在环境污染与加载缺失风险 | ✅ **单静态二进制交付**（Single Static Binary），复制即用，符合云原生标准容器化规范 |
 
 > [!NOTE]
-> 对于部分特殊安全治理场景（如轻量级规则脚本），LiteGate 额外提供了受限的 WASM ABI 选项（详见 [IDS WASM 说明](../../ids-wasm-plugin-guide.md)）；但通用数据流核心均采用编译期静态注册。
+> LiteGate 也支持运行时加载单文件 JavaScript 插件。见 [JavaScript 插件开发指南](js-development.md)。
 
 ### 2. 两层契约与解耦设计
 

@@ -20,7 +20,9 @@ Clients support version: 1 files through --config. Relative token_file paths res
 
 transport is auto (default), v3 or v2. v3 opens a long-lived TLS connection per Cloud, authenticates with litegate-forward.v3 Upgrade, carries local connections on HTTP/2 CONNECT and uses PING for liveness. auto can fall back to WebSocket v2 with legacy servers, proxy environments or entries rejecting Upgrade, retrying v3 after ten minutes. Explicit capacity/destination rejection does not trigger protocol fallback.
 
-remotes initially tries in order, then prefers the last successful node. Transport failures or capacity rejection can switch Clouds; SOCKS5 policy/target-connection rejection cannot. Servers revalidate tokens, sites and entrypoints for new streams. Revocation denies new streams while established ones drain. Default v3 session caps are 32 per IP and 256 per Site; exceeding them returns 429.
+remotes prefers the last successful Cloud, starting with the first entry initially. If the preferred node has not connected after 500 ms, one backup is tried concurrently. Explicit transport failures or capacity rejection advance immediately. At most two dials run at once, with a shared 25-second connection budget. Only the first successful connection carries application data; other attempts are canceled and late connections are closed. A fast preferred node does not contact backups; a slow node can briefly create an extra target connection. A reported SOCKS5 policy or target rejection cancels pending attempts and stops further retries. Failover applies to new connections and cannot resume a broken TCP session.
+
+Servers revalidate tokens, sites and entrypoints for new streams. Revocation denies new streams while established ones drain. Default v3 session caps are 32 per IP and 256 per Site; exceeding them returns 429.
 
 ## TLS, ACLs, tags and observation
 

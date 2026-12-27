@@ -1,5 +1,8 @@
 # Template Action (服务端模板与站点渲染)
 
+> **职责边界**：Template 用于网关页面、内容展示和简单的只读 JSON 渲染。业务写操作、校验和复杂流程由后端负责。HTMX 应用可以直接代理，无需网关参与渲染。参考仓库中的 examples/htmx-todo 和 examples/template-readonly。
+
+
 
 `template` Action 支持使用 Go 的 `html/template` 在网关层（服务端）直接渲染高颜值、动态的 HTML 页面。它默认启用 HTML 转义以防止跨站脚本攻击（XSS），支持请求上下文数据的动态注入，并支持多文件**片段复用**。
 
@@ -232,7 +235,9 @@ routes:
       service_name: admin-service
       auth:
         type: sso
-        secret: "your-super-long-sso-cookie-signing-secret"
+        secret: "REPLACE_WITH_RANDOM_SECRET_AT_LEAST_32_BYTES" # 使用 litegate -secret 生成独立密钥
+        users:
+          admin: 'REPLACE_WITH_ADMIN_BCRYPT_HASH' # 替换为 litegate -hash 生成的完整哈希
         template: "./templates/auth/login.html" # 指定自定义登录模板路径
 ```
 
@@ -375,9 +380,9 @@ template:
 - [Serve 托管静态资源](./serve.md)
 - [Respond 直接响应](./respond.md)
 
-## 9. 结合 HTMX 与 Fetch JSON 的局部动态刷新（实战场景）🌟酷炫玩法🌟
+## 9. 可选的片段渲染与 JSON 数据源
 
-通过联合使用 `fetch_json` 后端数据拉取和内置的 `{{ htmx }}` 渲染函数，你可以在网关层构建极具现代感、无刷新局部更新的动态交互页面。
+`fetch_json` 适用于简单的只读数据展示，HTMX 片段渲染是可选能力。业务交互和写操作应由应用后端统一负责。以下说明已有配置能力，不建议据此在网关中编排复杂应用流程。
 
 下面的示例将演示：通过 `respond` Action 快速响应一个监控 JSON 数据（扮演我们的 API），通过 `/stats-partial` 提取 HTML 片段，最后在主页通过内建的 HTMX 实现按钮点击时的局部无刷新替换。
 
@@ -533,3 +538,31 @@ HX-Trigger: orders-changed
 - **SSO 未登录改用 `HX-Redirect`**:受 `auth.type: sso` 保护的路由,未登录时普通请求返回 `302` 跳登录页;而对 HTMX 请求会返回 `401 + HX-Redirect: /_auth/login?next=...`,使 htmx 执行**整页跳转**到登录页,而不是把登录页 swap 进片段容器。
 
 > 此外,所有 `HX-*` 请求/响应头(`HX-Trigger`、`HX-Redirect`、`HX-Push-Url`、`HX-Retarget`、`HX-Reswap` 等)在反向代理时均原样透传(仅按 RFC 7230 剥离 hop-by-hop 头),并支持 HTMX 的 SSE / WebSocket 扩展。OIDC 中间件的鉴权重定向暂未做 HTMX 感知。
+
+## 按状态码返回 JSON 或文本
+
+全局、站点和路由均可配置 `error_pages`。每项指定 `status` 列表，并在 `template`、`body` 和 `route` 中选择一项。站点和路由可用 `route: '@fallback'` 分发给同一站点的命名内部路由。目标动作及中间件决定最终响应和状态码。分发使用 GET 或 HEAD，丢弃原请求体，并且只执行一次。目标模板动作可读取 `.RouteError.Status`、`.RouteError.StatusText`、`.RouteError.Message` 和 `.RouteError.Route`。
+
+规则按声明顺序匹配。同一状态码的条件规则写在无条件兜底之前。`match` 支持规则表达式，Site V2 也支持 `match: '@api'` 这样的命名匹配器。站点规则优先于全局规则。路由显式声明列表时会替换继承的规则，`[]` 可关闭拦截。全局正文和模板规则也可覆盖路由器入口拒绝。内部错误路由需要已通过入口检查的站点。
+
+`body` 为静态正文，默认类型为 `text/plain; charset=utf-8`。`template` 默认渲染 HTML。两者均保留原状态码。JSON 模板需设置 `content_type: application/json`，使用 `{{ json .RequestID }}` 和 `{{ json .Path }}` 对字符串字段进行 JSON 编码，也可读取 `.Status` 和 `.TraceID`。模板文件在配置加载时读取并编译，文件编辑后需重新加载配置。
+
+```yaml
+site: example.com
+error_pages:
+  - status: [502, 503, 504]
+    body: '{"code":503,"message":"Maintenance"}'
+    content_type: application/json
+routes:
+  - match: /api
+    error_pages: []
+    proxy: http://127.0.0.1:8080
+  - match: /
+    proxy: http://127.0.0.1:8080
+```
+
+路由未配置时使用站点映射；配置后整表覆盖，`[]` 关闭该路由的替换。配置后，匹配的上游 HTTP 错误响应和网关产生的相应错误均可替换，无需额外开启拦截开关。`on_error` 仍用于动作执行故障降级，不等同于上游返回的任意错误状态。
+
+HTML `template` 延续浏览器/纯文本请求筛选，并放行 HTMX；显式 `body` 对 JSON/API 和 HTMX 请求也生效。WebSocket 升级、SSE 和已提交响应不替换。替换会清除旧长度、编码及资源校验头，并设置 `Cache-Control: no-store`；HEAD 不发送响应体。全局 404 映射也支持 `body`，用于未匹配站点或未被站点 404 映射覆盖的请求。
+
+后端响应使用目标路由的 `error_pages` 配置：未声明时使用站点映射，显式列表整表覆盖，`[]` 关闭替换。源 serve 路由的错误页覆盖不会传递给目标路由。

@@ -2,7 +2,11 @@
 
 LiteGate 以 Prometheus 文本格式暴露运行指标，覆盖 HTTP 请求、代理与上游、证书、配置重载、L4 Stream、服务发现和安全拦截等方面。
 
+指标后端使用 VictoriaMetrics/metrics，固定输出 Prometheus 0.0.4 文本，不再协商 protobuf 或 OpenMetrics。网关业务指标的名称、标签与经典直方图桶（`le`、`_sum`、`_count`）保持不变。Go/进程指标由轻量库提供，内置看板使用的常见指标保留，但完整指标集合与 GC summary 的统计细节可能与 client_golang 不同；不再输出 `promhttp_*` 处理器指标。
+
 ## 1. 启用
+
+端点支持通过 `Accept-Encoding: gzip` 请求 gzip 压缩。Go 运行时和进程指标包含 TYPE 元数据，经典直方图保留与原客户端兼容的负值及 NaN 观测行为。
 
 ```yaml
 metrics:
@@ -31,7 +35,7 @@ metrics:
 | `litegate_proxy_requests_total` | Counter | site, route, service, method, result | 代理请求结果 |
 | `litegate_proxy_duration_seconds` | Histogram | upstream | 上游请求耗时 |
 | `litegate_proxy_upstream_status_total` | Counter | service, status_class | 上游响应状态分类（2xx/3xx/4xx/5xx） |
-| `litegate_proxy_retries_total` | Counter | site, route, reason | 重试次数 |
+| `litegate_proxy_retries_total` | Counter | site, route, reason | 额外发往上游的重试次数；熔断器在本地拒绝后改选其他实例不计入 |
 | `litegate_proxy_retry_budget_exhausted_total` | Counter | site, route | 因全局重试预算耗尽而放弃的重试 |
 | `litegate_proxy_active_tunnels` | Gauge | site, service, route, proto | 当前 WebSocket/Upgrade 隧道数 |
 | `litegate_proxy_cache_requests_total` | Counter | result | 代理缓存命中情况 |
@@ -52,6 +56,7 @@ metrics:
 |---|---|---|---|
 | `litegate_requests_rejected_total` | Counter | reason | 被安全与准入控制拒绝的请求 |
 | `litegate_rate_limited_requests_total` | Counter | route | 被限流拒绝的请求 |
+| `litegate_waf_detected_requests_total` | Counter | rule, source | WAF 检测命中（含审计模式） |
 | `litegate_waf_blocked_requests_total` | Counter | rule, source | WAF 拦截 |
 | `litegate_scan_protection_banned_ips` | Gauge | — | 扫描防护当前封禁的 IP 数 |
 

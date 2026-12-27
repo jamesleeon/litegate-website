@@ -1,0 +1,27 @@
+# Replace sites/files.yaml with this file; do not load competing site examples.
+# Keep file-actions-config.yaml as the global config and ./shared as the directory.
+# Also protect any other Serve/List routes that expose the same directory.
+# First run litegate -hash 'your-admin-password' and litegate -hash 'your-reader-password'.
+# Replace users below with the complete bcrypt hashes, not the original passwords.
+site: "0.0.0.0"
+entrypoints: [web]
+https: false                 # Local HTTP demo; configure HTTPS before public use.
+
+/dav:
+  webdav:
+    root: ./shared
+    web_ui: true             # Browsers and DAV clients use the same URL.
+    browse: false            # No anonymous browsing.
+    direct_download: false   # No anonymous downloads.
+    show_hidden: false
+    read_only: true          # Read-only by default; explicit rw accounts may write.
+  auth:                      # A sibling of webdav, not nested inside it.
+    type: basic
+    realm: File Services
+    allow_anonymous: false
+    users:
+      admin: 'REPLACE_WITH_ADMIN_BCRYPT_HASH'
+      reader: 'REPLACE_WITH_READER_BCRYPT_HASH'
+    permissions:
+      admin: rw              # Upload, create, overwrite, copy, move and delete.
+      reader: ro             # Browse and download only.

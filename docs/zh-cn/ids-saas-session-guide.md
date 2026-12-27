@@ -168,7 +168,7 @@ func (p *loginProvider) OnResponse(ctx context.Context, in plugin.IDSResponseInp
 
 deny 下 hook 错误、panic、超时、并发拒绝或非法删除响应头返回网关 503，不暴露成功 token。普通 error 可在显式 allow 时放行；panic、超时和非法决策仍拒绝。应用登录成功但 Redis 写入失败时，应保持 deny，不对应用自动重试。迟到回调不能修改客户端响应；不遵守 context 的回调会继续占用并发槽位和 Provider 使用权，直到真实退出。
 
-允许删除业务响应头，不允许删除传输字段。第一版不提供响应 body 修改能力。响应 hook 仅支持普通 HTTP proxy，不允许 proxy_cache，Upgrade 和 gRPC 请求会拒绝。第一版没有 WASM 响应接口；原 WASM 请求接口保持兼容。站点 YAML 和 Catalog 命名路由标签均支持 response_hook。
+允许删除业务响应头，不允许删除传输字段。第一版不提供响应 body 修改能力。响应 hook 仅支持普通 HTTP proxy，不允许 proxy_cache，Upgrade 和 gRPC 请求会拒绝。站点 YAML 和 Catalog 命名路由标签均支持 response_hook。
 
 ## 通过服务发现标签创建路由
 
@@ -262,7 +262,9 @@ shared:
 
 ## 可运行示例与验证
 
-源码位于 [examples/ids-saas-session](../../examples/ids-saas-session/README.md)。示例同时注册四个 IDS Provider，api 没有 OnResponse；本地实验包含两个应用集群、租户平台、两个网关、NATS 和测试用 Redis fixture。
+> `examples/ids-saas-session` 的源码目前未包含在仓库中，本文涉及它的命令需取得源码后才能执行，`saas_login` 等 Provider 也不是内置插件。只验证按租户选集群，可直接运行 `examples/ids-saas-routing`。
+
+源码位于 examples/ids-saas-session (`examples/ids-saas-session/README.md`)。示例同时注册四个 IDS Provider，api 没有 OnResponse；本地实验包含两个应用集群、租户平台、两个网关、NATS 和测试用 Redis fixture。
 
 ```powershell
 powershell -NoProfile -File examples/ids-saas-session/build.ps1

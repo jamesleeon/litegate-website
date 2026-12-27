@@ -197,7 +197,7 @@
         <h2>不想写 YAML？用一句话告诉 AI</h2>
         <p>LiteGate 内置 MCP 服务，Claude Code、Cursor 等 AI 助手连上后，就能读取现有配置、生成站点、校验、预览差异、保存并实际请求验证，出了问题还能查路由、看错误日志。</p>
         <ol class="flow-steps">
-          <li><strong>连上 AI 助手</strong><span>本机执行一条命令，或在运行中的网关开启带 Token 的 SSE 端点。</span></li>
+          <li><strong>连上 AI 助手</strong><span>在运行中的网关开启带 Token 的 SSE 端点，再配置 AI 客户端连接。</span></li>
           <li><strong>用自然语言描述需求</strong><span>“把 /api 转给 8080，其余用 ./dist，开启 HTTPS。”</span></li>
           <li><strong>先校验再生效</strong><span>AI 先校验、给你看差异，再保存和验证；开启发布控制后，改动先进草稿，确认才上线。</span></li>
         </ol>
@@ -206,8 +206,9 @@
       <div class="code-stack">
         <div class="code-window terminal">
           <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">一次性接入</span></div>
-<pre><span class="t">$</span> claude mcp add litegate -- \
-    litegate mcp -config /etc/litegate/config.yaml</pre>
+<pre><span class="t">$</span> claude mcp add --transport sse litegate \
+    https://ops.example.com/mcp/sse \
+    --header "Authorization: Bearer &lt;token&gt;"</pre>
         </div>
         <div class="code-window">
           <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>AI 助手<span class="label">调用过程示意</span></div>
@@ -361,9 +362,9 @@
         <h3>跑起来</h3>
         <p>安装、写第一个站点、学会热加载和校验。</p>
         <ul>
-          <li><a href="docs/zh-cn/user/01-getting-started/installation.html">安装</a></li>
-          <li><a href="docs/zh-cn/user/01-getting-started/quick-start.html">快速开始</a></li>
-          <li><a href="docs/zh-cn/user/cookbook/01-basics.html">入门案例：一个站点跑起来</a></li>
+          <li><a href="docs/zh-cn/user/01-getting-started/installation.md">安装</a></li>
+          <li><a href="docs/zh-cn/user/01-getting-started/quick-start.md">快速开始</a></li>
+          <li><a href="docs/zh-cn/user/cookbook/01-basics.md">入门案例：一个站点跑起来</a></li>
         </ul>
       </div>
       <div class="path-step" data-animate>
@@ -372,8 +373,8 @@
         <p>找到自己的场景，照着最小配置改成自己的域名和后端。</p>
         <ul>
           <li><a href="guide.html">场景指南</a></li>
-          <li><a href="docs/zh-cn/user/cookbook/README.html">Cookbook 案例集</a></li>
-          <li><a href="docs/zh-cn/user/cookbook/04-pitfalls.html">常见坑</a></li>
+          <li><a href="docs/zh-cn/user/cookbook/README.md">Cookbook 案例集</a></li>
+          <li><a href="docs/zh-cn/user/cookbook/04-pitfalls.md">常见坑</a></li>
         </ul>
       </div>
       <div class="path-step" data-animate>
@@ -381,9 +382,9 @@
         <h3>理解与查参考</h3>
         <p>弄清站点、路由、动作和中间件的关系，按字段查配置。</p>
         <ul>
-          <li><a href="docs/zh-cn/user/03-configuration/site-yaml-v2-concepts.html">站点 YAML：结构与概念</a></li>
-          <li><a href="docs/zh-cn/user/02-concepts/routing-priority.html">路由优先级</a></li>
-          <li><a href="docs/zh-cn/user/03-configuration/global-config.html">全局配置参考</a></li>
+          <li><a href="docs/zh-cn/user/03-configuration/site-yaml-v2-concepts.md">站点 YAML：结构与概念</a></li>
+          <li><a href="docs/zh-cn/user/02-concepts/routing-priority.md">路由优先级</a></li>
+          <li><a href="docs/zh-cn/user/03-configuration/global-config.md">全局配置参考</a></li>
         </ul>
       </div>
       <div class="path-step" data-animate>
@@ -391,9 +392,9 @@
         <h3>生产与扩展</h3>
         <p>部署成系统服务或容器，接入监控；不够用时写插件。</p>
         <ul>
-          <li><a href="docs/zh-cn/user/10-deployment/production.html">生产部署</a></li>
-          <li><a href="docs/zh-cn/user/08-observability/metrics.html">监控指标</a></li>
-          <li><a href="docs/zh-cn/user/12-plugins/README.html">插件</a></li>
+          <li><a href="docs/zh-cn/user/10-deployment/production.md">生产部署</a></li>
+          <li><a href="docs/zh-cn/user/08-observability/metrics.md">监控指标</a></li>
+          <li><a href="docs/zh-cn/user/12-plugins/README.md">插件</a></li>
         </ul>
       </div>
     </div>
@@ -433,9 +434,9 @@
       <h4>文档</h4>
       <ul>
         <li><a href="docs/zh-cn/">文档首页</a></li>
-        <li><a href="docs/zh-cn/user/01-getting-started/quick-start.html">快速开始</a></li>
-        <li><a href="docs/zh-cn/user/cookbook/README.html">Cookbook 案例集</a></li>
-        <li><a href="docs/zh-cn/user/11-troubleshooting/faq.html">常见问题</a></li>
+        <li><a href="docs/zh-cn/user/01-getting-started/quick-start.md">快速开始</a></li>
+        <li><a href="docs/zh-cn/user/cookbook/README.md">Cookbook 案例集</a></li>
+        <li><a href="docs/zh-cn/user/11-troubleshooting/faq.md">常见问题</a></li>
       </ul>
     </div>
     <div>

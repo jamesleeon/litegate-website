@@ -35,15 +35,19 @@ scan_protection:
 |---|---|---|---|
 | `enabled` | bool | `false` | 总开关。可在启动后通过看板/API 热切换。 |
 | `block_duration` | duration 字符串 | `"1h"` | 长封禁时长。短封禁为本值的 1/6（最小 1 分钟）。非法值回退到 `1h`。 |
-| `max_404_attempts` | int | `5` | 在 `observation_period` 窗口内，同一 IP 的 404 次数达到此值即额外 `+5` 分。≤0 回退到 `5`。 |
+| `max_404_attempts` | int | `5` | 在 `observation_period` 窗口内，同一 IP 的不同路径 404 次数达到此值即额外 `+5` 分。≤0 回退到 `5`，大于 `64` 时按 `64` 处理。 |
 | `observation_period` | duration 字符串 | `"1m"` | 404 滑动窗口长度。非法值回退到 `1m`。 |
-| `forbidden_paths` | string 列表 | 空 | 自定义敏感路径关键字，**只在请求 404 时**做子串匹配。以 `/` 开头的项视为 `deny`（+30）；否则视为扩展名类，仅计分（+6）。 |
-| `block_direct_ip` | bool | `false` | 开启后，「Host 是裸 IP 且无任何站点匹配」的请求直接判 `deny`（+8 分）并返回 403。 |
+| `startup_grace` | duration 字符串 | 空（无宽限） | 启动宽限期。期间仅记录 observe 事件，不更新 IP 风险状态、不执行拦截。 |
+| `allow_ips` | string 列表 | 空 | 始终豁免检测与封禁的来源 IP 或 CIDR（环回地址始终自动豁免）。 |
+| `exempt_hosts` | string 列表 | 空 | 始终豁免检测与封禁的 Host 域名（支持精确匹配和 `*.example.com` 通配前缀）。 |
+| `geo_asn_scores` | `map[uint32]int` | 空 | 需配合开启 `geoip.enabled` 与 `geoip.asn_database`。对命中特定 ASN 的可疑 IP 每个观察窗口追加 1~10 分（不独立触发强信号封禁）。 |
+| `forbidden_paths` | string 列表 | 空 | 自定义敏感路径关键字，匹配路径子串。以 `/` 开头的项视为 `deny`（+30）；否则视为扩展名类，仅计分（+6）。 |
+| `block_direct_ip` | bool | `false` | 开启后，「Host 是裸 IP（含 IPv4/IPv6）且无任何站点匹配」的请求直接判 `deny`（+8 分）并返回 403。 |
 | `global_rules` | 列表 | 空 | 全局治理规则，见第 4 节。 |
 | `site_policies` | map | 空 | 按站点的技术栈封禁策略，见第 5 节。 |
 | `tech_profiles` | map | 空 | 技术栈路径指纹库，配合 `site_policies` 使用，见第 5 节。 |
 
-> duration 字符串遵循 Go 格式：`"30s"`、`"5m"`、`"2h"`。
+> duration 字符串遵循 Go 格式：`"30s"`、`"5m"`、`"2h"`。另外当主配置开启 `mcp.enabled` 时，系统会自动豁免 `/mcp` 前缀的启发式探测计分。
 
 ---
 
@@ -112,13 +116,12 @@ scan_protection:
 
 > 终止类动作（deny/tarpit/rate_limit）即便 `score: 0` 也会**立即执行**——动作本身是强制的，分数只影响「累计画像」。
 
-### 4.3 内置（legacy）规则
+### 4.3 内置（legacy）与推荐规则
 
-无论是否配置 `global_rules`，以下内置规则始终生效（你的规则会**追加**在前面优先匹配）：
+关键漏洞探测路径（如 `/.git`、`/.env`、`/wp-config.php` 等）现已完全由配置驱动——建议在 `global_rules` 中显式配置，不再硬编码内置。此外以下规则/启发式默认生效（`global_rules` 优先匹配）：
 
-- **关键路径直封**（`deny`, +30）：`/.git`、`/.svn`、`/.hg`、`/.bzr`、`/.env`、`/wp-config.php`、`/etc/passwd`、`/proc/self/environ`、`/.aws/credentials`、`/.docker/config.json`，以及包含 `/.git/`、`/.env.`、`/id_rsa`、`/wp-json/gravitysmtp/`、`/wp-json/gravityforms/` 等。
 - **`forbidden_paths`** 中以 `/` 开头的项 → `deny` +30；其余（如 `.php`）→ `score` +6。
-- **特殊探测路径**（仅 404 时，+10）：`/mcp`、`/sse`、`/actuator`、`/debug`、`/server-status` 前缀。
+- **特殊探测路径**（仅 404 时，+10）：`/mcp`（当 `mcp.enabled` 为 false 时）、`/actuator`、`/debug`、`/server-status` 前缀（已移除 `/sse` 以避免误杀正常 SSE 客户端）。
 - **`/wp-admin`、`/phpmyadmin`**（仅 404 时，+10）。
 
 ---
@@ -210,7 +213,7 @@ scan_protection:
   需通过看板鉴权与 CSRF 校验，内存级生效。
 - 其余配置项（`block_duration`、`global_rules`、`site_policies` 等）支持**热重载**，reload 后重新编译策略并立即生效。
 
-> ✅ **运行时开关是权威来源**：配置热重载（reload）**不会覆盖**你通过看板/API 设置的运行时开关。`UpdateConfig` 会保留当前 `enabled` 状态、只更新其余字段并以当前状态重新编译策略。因此「压力大时临时关闭、且保证保持关闭」的场景是成立的——即使期间发生 reload，也不会被配置文件里的 `enabled: true` 重新打开。配置文件里的 `enabled` 仅在**进程启动**时作为初始值。
+> ✅ **运行时开关与配置重载优先级**：如果热重载（reload）时配置文件里的 `scan_protection.enabled` **未发生变化**，`UpdateConfig` 会保留通过看板/API 设置的运行时开关状态（只更新其余字段并重新编译策略）；而当你在配置文件中**主动修改了 `scan_protection.enabled` 的值**时，配置文件的新意图会生效并覆盖先前的运行时临时切换。
 
 ---
 
@@ -218,11 +221,13 @@ scan_protection:
 
 模块对自身资源做了硬约束，避免被针对扫描时成为资源放大点：
 
-- **分片状态表**：32 个分片，每片上限 1560 条（合计约 5 万 IP）。达到上限优先驱逐过期条目，仍满则拒绝跟踪新 IP。
-- **后台清理**：每 10 秒一次，移除超过 1 小时无活动且未封禁的 IP。
+- **分片状态表**：32 个分片，每片上限 1560 条（合计约 5 万 IP）。达到上限时优先在线驱逐过期条目，仍满则拒绝跟踪新 IP。
+- **低信号 404 预过滤**。分片首次收到来自未跟踪 IP 的低信号 404 时，才分配 64 个槽位的预过滤表。之后复用该表记录不同路径，达到 `max_404_attempts` 时才为该 IP 分配完整的 `IPState`。
+- **后台清理**：每 10 秒一次，移除超过 1 小时无活动且未封禁的 IP；高压裁剪时按最近活跃时间与低风险分优先回收。
 - **每 IP 404 时间戳上限 64**；**多路径集合**在触发「多路径扫描」后立即释放。
-- **看板事件队列上限 100**；跟踪路径截断 256 字节、看板路径截断 512 字节。
-- **热路径开销**：正常请求做「一次原子读总开关 + 一次分片读锁查 IP 状态 + 一次全局规则线性扫描」。`global_rules` 越多、路径模式越多，OnRouteResolved 的线性扫描成本越高——建议规则集保持精简。命中合法路由的请求不做 404 评分。
+- **看板事件环形队列上限 100**；跟踪路径截断 256 字节、看板路径截断 512 字节。
+- **Tarpit 并发上限**：全局限制最多 256 个并发 Tarpit 拖延请求，超限自动降级返回 `429 Too Many Requests`（带 `Retry-After: 60`），防止被扫描器反过来放大耗尽网关连接/协程。
+- **热路径开销**：无活跃封禁且无 pre-routing 规则时，正常请求仅做无锁原子判断，跳过 IP/Host 豁免解析、管理态鉴权与路径匹配；命中合法路由的请求不做 404 评分。
 
 ---
 

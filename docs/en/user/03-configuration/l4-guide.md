@@ -133,6 +133,7 @@ and a shared Stream unless the Stream taking precedence is intentional.
 | `idle_timeout` | Idle timeout in seconds; omitted or zero defaults to 60 seconds. |
 | `max_sessions` | Concurrent session limit. |
 | `proxy_protocol`, `proxy_protocol_version` | PROXY protocol headers; the backend must support them. |
+| `inbound_proxy_protocol` | Accept PROXY v1/v2 from trusted load balancers on this TCP/SOCKS5 Stream's own port (`accept: true`, `trusted: [CIDR...]` required, optional `required`, `timeout`), so `ip_restriction`, GeoIP and logs see the real client IP. Same rules as entrypoint `proxy_protocol`. |
 | `socks5.allowed_destinations` | Mandatory destination allowlist for `protocol: socks5`. |
 
 See [Stream field reference](stream-config.md) for advanced TLS routes, UDP,
@@ -143,6 +144,43 @@ PROXY protocol, service discovery and operational details.
 - `lb_policy` supports `round_robin` (default), `ip_hash`, `weighted` / `weighted_round_robin` (smooth weighted round robin), `least_conn`, `p2c`, and registered plugin policies. L4 does not support the HTTP `cookie` policy.
 - When every entry in `backends` (including `tls_routes[].backends`) is a static `upstream`, `lb_policy` selects the backend. The default is round robin. Weighted round robin uses each backend's `weight`; omitted or non-positive weights count as 1. IP hash preserves the backend for a client IP while the candidate pool remains unchanged.
 - Discovered `service_name` instances use `lb_policy`. Lists containing discovery targets retain two selection stages: backend weights randomly select a target service/backend, then `lb_policy` selects an instance within that service. IP hash in these lists provides affinity within a service, not across target services.
-- `least_conn` compares active TCP connections or UDP virtual sessions and selects uniformly at random among ties. UDP selects a backend when a client-source/destination session is created and reuses it for subsequent datagrams. Idle expiry or closure releases the session count.
+- `least_conn` compares the expected load `(active TCP connections or UDP virtual sessions + 1) / weight` (weight defaults to 1, so heavier endpoints are preferred even when all are idle) and selects uniformly at random among ties. UDP selects a backend when a client-source/destination session is created and reuses it for subsequent datagrams. Idle expiry or closure releases the session count.
 - `p2c` compares two candidates by active count, then EWMA latency. TCP measures successful connection establishment; UDP measures the first upstream datagram to the first backend response, once per session. One-way sessions without a response do not supply latency samples. These are not per-request application latency measurements.
 - Static backend selection changes from weighted random to round robin by default. Set `lb_policy: weighted` explicitly for weighted traffic distribution.
+
+## GeoIP access control
+
+Streams inline the same policy keys and share the global GeoIP sources:
+
+```yaml
+name: regional-tcp
+protocol: tcp
+port: 15432
+enabled: true
+upstream: 127.0.0.1:5432
+geo_access:
+  allow_countries: CN
+  deny_asns: '64500'
+  on_unknown: deny
+```
+
+TCP and SOCKS5 check once after the IP ACL and before handshake or backend dialing. UDP checks on session creation, never per packet in an established session. Denied UDP source IPs are cached for 30 seconds, with at most 4096 entries per listener; a database generation change invalidates cached decisions. UDP plugins have no proxy sessions and cache source-IP admission decisions for 30 seconds, also bounded to 4096 entries. Policy edits use existing Stream reloads and do not retroactively terminate TCP/SOCKS5 connections. Streams currently inline policies rather than referencing HTTP named middleware.
+
+Database hot updates do not re-evaluate established TCP/SOCKS5 connections or UDP sessions. Direct SNI connections retain the peer address. Streams dispatched through Forward/Connect use the supplied connection RemoteAddr, exactly as IP ACLs do. The protocol layer may construct this logical client address from validated source metadata; GeoIP does not separately parse tunnel HTTP forwarding headers. Confirm that this address represents the real client before deployment. Private, loopback or unknown tunnel addresses are rejected with on_unknown: deny.
+
+The rejection metric uses the shared `reason="geo_access"` label for HTTP and Stream traffic. TCP/SOCKS5 rejections count connections; UDP rejections count dropped datagrams, including negative-cache hits. This metric cannot distinguish L7 from L4 or measure rejected UDP sessions.
+
+## Binding and outbound TLS
+
+```yaml
+name: database
+enabled: true
+protocol: tcp
+port: 9443
+bind_address: 127.0.0.1
+upstream: 10.0.1.8:443
+upstream_tls:
+  server_name: db.internal.example
+```
+
+A dedicated listener accepts an IP literal in bind_address, defaulting to all addresses. Use interface_name to bind a network interface on supported platforms. TCP backends use system trust by default. Set root_ca to PEM text for a private CA. Mutual TLS requires client_cert_file and client_key_file. A Unix backend requires an explicit server_name. When enabled, the outbound PROXY header precedes the TLS handshake.

@@ -7,6 +7,16 @@
 .features-lead { color: var(--text-2); font-size: clamp(17px, 2vw, 21px); line-height: 1.8; }
 .feature-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 16px 32px; margin-top: 30px; color: var(--text-2); font-size: 14px; }
 .feature-stats strong { font-size: 24px; color: var(--text); margin-right: 5px; }
+.scenario-section { padding-bottom: 24px; }
+.scenario-section h2 { font-size: 26px; letter-spacing: -.03em; }
+.scenario-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.scenario { display: block; border: 1px solid var(--border); border-radius: 12px; padding: 22px; background: var(--surface); }
+.scenario:hover { border-color: var(--accent); background: var(--accent-soft); }
+.scenario h3 { font-size: 17px; margin: 0 0 10px; color: var(--text); }
+.scenario p, .feature-scope { font-size: 14px; line-height: 1.85; color: var(--text-2); }
+.scenario p { margin: 0; }
+.feature-scope { margin-top: 20px; }
+.feature[id] { scroll-margin-top: 100px; }
 .feature-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 32px 0; }
 .feature-tools[hidden], [hidden] { display: none !important; }
 .feature-tools label { font-size: 14px; font-weight: 600; }
@@ -39,6 +49,7 @@
 .features-footer nav { display: flex; gap: 20px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
 @media (max-width: 850px) {
+  .scenario-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .features-layout { grid-template-columns: 1fr; gap: 28px; }
   .category-nav { position: static; }
   .category-nav nav { display: flex; flex-wrap: wrap; gap: 6px; border: 0; }
@@ -47,6 +58,7 @@
   .features-hero { padding-top: 58px; }
 }
 @media (max-width: 560px) {
+  .scenario-grid { grid-template-columns: 1fr; }
   .feature-grid { grid-template-columns: 1fr; }
   .feature-tools input { flex-basis: calc(100% - 85px); min-width: 0; }
   .feature-tools .filter-label { min-width: 56px; }

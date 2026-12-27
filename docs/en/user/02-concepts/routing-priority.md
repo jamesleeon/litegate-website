@@ -4,9 +4,17 @@ When multiple Routes are defined under a single domain name, LiteGate needs to d
 
 ---
 
-## 1. Core Principle: Longest Prefix First
+## 1. Core Principle
 
-LiteGate employs a standard **Longest Prefix Matching** strategy. This means that a route with a more specific (longer character string) path prefix has a higher priority.
+The gateway checks routes in this order and stops at the first match:
+
+1. Routes with a higher `priority`.
+2. Exact paths (`=/login`).
+3. Conditional routes without a path prefix, including `rule` and paths containing `*`.
+4. Prefix routes, **longest first**.
+5. The site fallback: the top-level action or `/`. A `/` route with conditions and a `priority` above 0 is sorted under item 1.
+
+Note item 3: ``rule: "PathPrefix(`/api`)"`` and `/api/*` match before the longer prefix `/api/v2`. Use `/api` when you only need prefix routing. See [Routing Syntax](../03-configuration/routing-syntax.md#6-matching-order) for the full rules.
 
 ### Example Scenario:
 - **Route A**: `path_prefix: /`

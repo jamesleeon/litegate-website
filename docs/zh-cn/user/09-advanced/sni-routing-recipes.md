@@ -256,3 +256,7 @@ Stream `hostnames` 生成的路由参与第 4、5 步。在相同模式上，显
 - [Stream 配置参考](../03-configuration/stream-config.md)
 - [Auto-Cert](../06-certificates/auto-cert.md)
 - [Forward 与 Connect：内网穿透总览](forward-and-connect.md)
+
+### Direct TCP proxy limits (`handle.proxy`)
+
+`handle.proxy` 路由在每个入口共享 2048 个并发连接的上限，每个来源 IP 最多 64 个连接，包括正在连接后端的会话。无来源 IP 的 Unix socket 连接共享一个 64 连接的配额；超出上限的连接会被关闭。双向都没有流量持续 600 秒后关闭隧道，持续的单向流量会保持连接。如需自定义 `max_sessions` 或 `idle_timeout`，请使用 `handle.stream` 并在 Stream 中配置。

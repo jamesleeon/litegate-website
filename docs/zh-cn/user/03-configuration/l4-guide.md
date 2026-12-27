@@ -123,6 +123,7 @@ tls:
 | `idle_timeout` | 空闲超时秒数；省略或零值默认 60 秒。 |
 | `max_sessions` | 并发会话上限。 |
 | `proxy_protocol`, `proxy_protocol_version` | PROXY 协议头；后端必须支持。 |
+| `inbound_proxy_protocol` | 在该 TCP/SOCKS5 Stream 自有端口上接收可信负载均衡发来的 PROXY v1/v2（需 `accept: true` 和 `trusted: [CIDR...]`，可选 `required`、`timeout`），使 `ip_restriction`、GeoIP 和日志拿到真实客户端 IP。规则与 entrypoint 的 `proxy_protocol` 相同。 |
 | `socks5.allowed_destinations` | `protocol: socks5` 必填的目标白名单。 |
 
 高级 TLS 路由、UDP、PROXY 协议、服务发现和运行细节参见 [Stream 字段参考](stream-config.md)。
@@ -132,6 +133,43 @@ tls:
 - `lb_policy` 支持 `round_robin`（默认）、`ip_hash`、`weighted` / `weighted_round_robin`（平滑加权轮询）、`least_conn`、`p2c` 及已注册的插件策略；L4 不支持 HTTP 的 `cookie` 策略。
 - 全部为静态 `upstream` 的 `backends`（包括 `tls_routes[].backends`）按 `lb_policy` 选择。默认轮询；加权轮询使用各 backend 的 `weight`，未设置或非正数按 1 处理。IP Hash 在候选池不变时按客户端 IP 保持后端。
 - `service_name` 发现的实例按 `lb_policy` 选择。含服务发现目标的 backend 列表保留两层选择：先按 backend 的 `weight` 加权随机选择目标服务/后端，再按 `lb_policy` 选择该服务的实例。这种列表的 IP Hash 只保持服务内部实例，不保证跨目标服务粘性。
-- `least_conn` 比较活跃 TCP 连接数或 UDP 虚拟会话数；同负载时随机均匀选择。UDP 在客户端源地址与目标地址建立会话时选择后端，同一会话后续数据报复用该后端；空闲超时或关闭时释放计数。
+- `least_conn` 比较预期负载 `(活跃 TCP 连接数或 UDP 虚拟会话数 + 1) / weight`（weight 默认 1，全部空闲时也优先大权重节点）；同负载时随机均匀选择。UDP 在客户端源地址与目标地址建立会话时选择后端，同一会话后续数据报复用该后端；空闲超时或关闭时释放计数。
 - `p2c` 先比较两个候选的活跃数量，相同时比较 EWMA 延迟。TCP 延迟是成功建连耗时；UDP 延迟是首个上行数据报到首次后端响应的耗时，每会话采样一次，单向无响应会话不采样。这些指标不是应用层逐请求延迟。
 - 静态后端的默认行为由原来的加权随机改为轮询；需要按权重分流时显式配置 `lb_policy: weighted`。
+
+## GeoIP 访问控制
+
+Stream 可直接内联相同的策略字段，复用全局 GeoIP 数据源：
+
+```yaml
+name: regional-tcp
+protocol: tcp
+port: 15432
+enabled: true
+upstream: 127.0.0.1:5432
+geo_access:
+  allow_countries: CN
+  deny_asns: '64500'
+  on_unknown: deny
+```
+
+TCP 和 SOCKS5 在 IP ACL 之后、握手或连接后端之前判断一次；UDP 在创建 session 时判断，已有 session 不按包重查。拒绝的 UDP 源 IP 缓存 30 秒，每个监听器最多 4096 项，数据库 Generation 更新会使缓存失效。UDP 插件没有代理 session，按源 IP 缓存准入结果 30 秒，最多 4096 项。策略变更通过原有 Stream 重载生效，不追溯终止已有 TCP/SOCKS5 连接。Stream 当前使用内联策略，不引用 HTTP 命名中间件。
+
+数据库热更新不会重新判定已建立的 TCP/SOCKS5 连接或 UDP 会话。SNI 直连保留对端地址；Forward/Connect 分发的 Stream 使用传入连接的 `RemoteAddr`，与 IP ACL 一致。该地址可能是协议层根据已验证的来源元数据构造的逻辑客户端地址；GeoIP 不另行解析隧道 HTTP 转发头。部署前请确认它代表真实客户端；若实际得到私网、回环或未知隧道出口地址，`on_unknown: deny` 会拒绝访问。
+
+拒绝指标中，HTTP 和 Stream 共用 `reason="geo_access"` 标签。TCP/SOCKS5 按被拒连接计数，UDP 按被丢弃的数据包计数，包括负缓存命中。因此该指标不能区分 L7 与 L4，也不表示被拒的 UDP 会话数。
+
+## 监听地址与出站 TLS
+
+```yaml
+name: database
+enabled: true
+protocol: tcp
+port: 9443
+bind_address: 127.0.0.1
+upstream: 10.0.1.8:443
+upstream_tls:
+  server_name: db.internal.example
+```
+
+独立监听器可通过 bind_address 指定本机 IP，默认监听所有地址。在支持的平台上，interface_name 可指定网卡。TCP 后端默认使用系统信任库，私有 CA 可在 root_ca 填写 PEM 文本。双向 TLS 需要同时设置 client_cert_file 和 client_key_file。Unix 后端需显式指定 server_name。若启用出站 PROXY 头，网关会在 TLS 握手前发送该头。

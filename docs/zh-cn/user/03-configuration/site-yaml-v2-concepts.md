@@ -1,5 +1,17 @@
 # 站点 YAML V2：结构与基本概念
 
+站点根部的治理字段是所有路由的默认值，根部动作只是兜底；只想治理兜底时，请把策略和动作写进显式 `/` 路由。
+
+优先使用路径键和 `match` 对象；`rule` 字符串仅用于前两者无法表达的复杂匹配。请求占位符使用 `{...}`，模板使用 `{{...}}`，两者不通用。
+
+标准字段名为 `to`、`lb`、`health`、`circuit_breaker`、`file_server`、`path_prefix`、`allow_browse`、`servers_transport`，嵌套字段使用 `trip_threshold`、`insecure_skip_verify` 等 snake_case。旧别名继续兼容，校验日志会提示标准名。`litegate fmt site.yaml` 只把旧字段名改成标准名并输出，`litegate fmt --write site.yaml` 原地改写；缩进、空行、注释和引号都保持原样，排版交给编辑器。也支持 `_shared.yaml`；不传文件时从标准输入读取。
+
+原有整数时长字段也接受 `30s`、`2m`；整数仍保留原单位（通常为秒，`flush_interval` 为毫秒），不能精确表示的值会报错。`max_request_body_size` 支持 `20MB`、`1MiB`，整数仍表示字节。`MB` 为十进制，`MiB` 为二进制。
+
+按名引用后端可显式写 `/api: '@orders'` 或 `service: orders`。门户动作推荐 `publish_portal: true`，NATS 发布仍用 `publish: topic`。JSON 响应推荐 `respond: {json: {status: pending, body: null}}`，避免业务字段与响应设置重名。旧隐式 JSON 写法仍兼容并给出提示。`/api/*` 保留通配含义并给出提示；按路径段匹配前缀请使用 `/api`。
+
+公网域名未显式设置 `https` 时会输出警告；请写 `https: true`，或用 `https: false` 明确选择 HTTP。
+
 本文从一份最短的配置开始，介绍 V2 的文件结构、站点地址、路由匹配、动作、配置复用和校验。先理解每一层负责什么，再查具体字段，会更容易写出正确的配置。
 
 新建站点使用 `sites/*.yaml` 和顶层 `site:`。下面是一份完整的站点配置：
@@ -78,7 +90,7 @@ spa: ./www
 | `site`、`https`、`port`、`entrypoints` | 站点地址和入口设置 | `site: :9090` |
 | `/api`、`~/api` | 按路径前缀定义路由 | `/api: localhost:8080` |
 | `routes` 中的 `match` | 描述复杂匹配条件 | `match: {path: /health}` |
-| 路由里的动作 | 生成响应或转发请求 | `proxy`、`respond`、`serve` |
+| 路由里的动作 | 生成响应或转发请求 | `proxy`、`respond`、`file_server` |
 | 路由里的治理字段 | 处理命中该路由的请求 | `cors`、`strip_prefix` |
 | `services`、`transports`、`middlewares` | 定义可引用的资源 | `service: orders` |
 | `matchers`、`snippets` | 复用匹配条件和配置 | `match: '@api'`、`import: common` |
@@ -235,12 +247,13 @@ HTTPS 正常工作还需要相应入口和可用证书。证书申请、存储�
 | `entrypoints` | 字符串列表 | 全局入口 | 关联全局 `config.yaml` 定义的入口监听器名称（如 `[web, websecure]`）。与包含端口的 `site` 互斥。 |
 | `max_request_body_size` | 整数 (字节) | `0` (不限) | 客户端请求体大小上限（单位：字节）。超出限制网关直接返回 413 Payload Too Large。例如 `10485760` (10MB)。 |
 | `disable_trace_id` | 布尔值 | `false` | 全站禁用请求追踪 ID。开启后网关不再自动生成 `X-Trace-Id` 响应头与跨度日志。 |
+| `allow_tag_override` | 布尔值 | `false` | 是否允许服务标签接管本站点已声明的路径。默认不允许，被忽略的标签路由会在 Dashboard 报错；没有访问控制的 `/` 旁边仍可由标签增加更具体的路径。 |
 | `ip_restriction` | 对象 | 无 | 站点级客户端 IP 访问限制。包含 `allow_ips` 与 `deny_ips` 列表（支持单 IP 与 CIDR 网段）。 |
 | `request_headers` | 键值映射 | 无 | 站点级请求头继承字典。自动附加到站内所有代理 (`proxy`) 动作；头名前缀 `-`（如 `-Authorization`）表示移除该请求头。支持占位符。 |
 | `response_headers` | 键值映射 | 无 | 站点级响应头继承字典。自动附加到站内所有路由与动作的最外层；头名前缀 `-` 表示移除该响应头。 |
 | `upstream_client` | 字符串 | 跟随全局 | 站点级上游 HTTP 客户端策略。可选 `fast`（超高性能同步 HTTP/1.1 客户端）或 `standard`（标准 Go HTTP 客户端）。 |
 | `use` | 字符串 / 列表 | 无 | 站点级绑定的命名中间件。在编译时自动拼接到站内每条路由的中间件流水线前面。 |
-| `error_pages` | 对象列表 | 无 | 站点级自定义 HTTP 错误页面映射。格式为 `[{status: [404], template: /var/www/404.html}]`。 |
+| `error_pages` | 对象列表 | 无 | 站点级自定义 HTTP 错误页面映射。格式为 `[{status: [404], template: ./templates/errors/404.html}]`。 |
 | `tls` | 对象 | 无 | 站点独立 TLS 证书与策略覆盖（包含 `cert_file`, `key_file`, `client_auth` 等）。 |
 | `forward` | 对象 | 无 | Layer 4 穿透转发配置（与 HTTP 路由互斥）。 |
 
@@ -268,9 +281,9 @@ response_headers:
 # 站点级自定义错误页
 error_pages:
   - status: [404]
-    template: /var/www/errors/404.html
+    template: ./templates/errors/404.html
   - status: [500, 502, 503, 504]
-    template: /var/www/errors/50x.html
+    template: ./templates/errors/50x.html
 # 站点级独立证书覆盖（可选，默认使用 ACME 自动证书或全局证书）
 tls:
   enabled: true
@@ -326,7 +339,7 @@ spa: ./www
 
 路径键按路径段边界匹配。`~/` 表示忽略 ASCII 大小写，不是正则表达式。不要同时定义 `/goapi` 和 `~/goapi`。
 
-路径键下不能再写 `match`；需要额外条件时改用 `routes`。
+路径键下可以写 `match` 的 Header、Query 等附加条件，与路径取交集；不能再次声明 `match.path` 或 `match.path_prefix`。方法路径键也不能重复声明 `match.method`。
 
 ### 5.2 精确路径与组合条件
 
@@ -342,7 +355,7 @@ routes:
 /api: localhost:8080
 ```
 
-`path` 为精确路径，`prefix` 是 `path_prefix` 的别名；`method` 接受字符串或列表。不同种类的条件共同限制请求，上例写操作走 8081，其余 `/api` 请求走 8080。
+`path` 为精确路径，`path_prefix` 是前缀匹配（旧名 `prefix` 仍兼容）；`method` 接受字符串或列表。不同种类的条件共同限制请求，上例写操作走 8081，其余 `/api` 请求走 8080。
 
 精确路径不提供可删除的匹配前缀，所以不能搭配 `strip_prefix: true`。此时需要显式指定要删除的字符串，或者改用前缀匹配。
 
@@ -352,7 +365,7 @@ routes:
 site: example.com
 matchers:
   writes:
-    prefix: /api
+    path_prefix: /api
     method: [POST, PUT, DELETE]
 routes:
   - match: '@writes'
@@ -395,9 +408,9 @@ routes:
 
 | `match` 属性 | 类型 | 示例 | 作用与匹配机制 |
 |---|---|---|---|
-| `prefix` / `path_prefix` | 字符串 | `prefix: /api` | 路径前缀匹配。必须以 `/` 开头，按路径段边界严格匹配（`/api` 匹配 `/api` 与 `/api/users`，不匹配 `/apix`）。 |
+| `path_prefix`（旧名 `prefix`） | 字符串 | `path_prefix: /api` | 路径前缀匹配。必须以 `/` 开头，按路径段边界严格匹配（`/api` 匹配 `/api` 与 `/api/users`，不匹配 `/apix`）。 |
 | `path` | 字符串 / 列表 | `path: /health`<br>`path: ["/v1/*", "/v2/*"]` | 精确路径匹配（以 `/` 开头），或带 `*` 通配符的路径列表（系统自动编译为高效正则 `PathRegexp` 表达式）。路径必须以 `/` 或 `*` 开头。 |
-| `method` | 字符串 / 列表 | `method: GET`<br>`method: [POST, PUT, DELETE]` | 请求 HTTP 方法匹配，忽略大小写。支持单值或字符串列表。 |
+| `method` | 字符串 / 列表 | `method: GET`<br>`method: [POST, PUT, DELETE]` | 请求 HTTP 方法匹配，区分大小写；标准方法使用 GET、POST 等大写形式。支持单值或字符串列表。 |
 | `header` | 键值映射 | `header: {X-Role: admin}`<br>`header: {Accept: [application/json, text/plain]}` | HTTP 请求头匹配。支持精确匹配，值支持字符串或匹配候选列表。 |
 | `query` | 键值映射 | `query: {version: v2, debug: "true"}` | URL Query 查询参数匹配。请求中必须包含对应参数且值匹配。 |
 | `rule` | 字符串 | `rule: "Method('GET') && PathPrefix('/api')"` | 高级规则 DSL 表达式（Traefik 兼容风格）。可单独使用，也可与上述条件并存（自动执行逻辑与 `&&`）。 |
@@ -413,7 +426,7 @@ routes:
 site: example.com
 matchers:
   admin_only:
-    prefix: /admin
+    path_prefix: /admin
     header: {X-Role: admin}
 routes:
   # 精确路径 + 方法匹配 + 自定义优先级
@@ -438,6 +451,25 @@ routes:
 spa: ./dist
 ```
 
+### HTTP 方法与路径组合键
+
+通配符路由键中的 `*` 按通配符解释，带 `=/` 前缀也一样。例如 `=/literal*` 会匹配 `/literal`、`/literal-more`。YAML 引号不会让星号变成字面量。迁移时若要精确匹配字面量星号，请在 `routes` 条目内显式使用 ``match: {rule: 'PathRegexp(`^/literal\*$`)'}``。
+
+任意路径键前都可加上逗号分隔的方法列表。方法是区分大小写的 HTTP token，标准方法必须大写；`GET` 不会隐式包含 `HEAD`。
+
+```yaml
+GET, HEAD /api/users:
+  cache: 30s
+  proxy: localhost:8080
+POST, PUT, DELETE =/api/users:
+  rate_limit: 20
+  proxy: localhost:8081
+PATCH ~/drafts, ~=/latest:
+  proxy: localhost:8082
+```
+
+方法列表应用于该键中的全部分组路径。可以同时声明 `match` 中的 Header、Query 条件，但不能再声明 `match.method`。通知主题简写自行确定请求方法，因此不接受方法前缀键。 有效 CORS 策略（包括站点配置或站点导入的默认值）会为发布、订阅及离线 ACK 生成 OPTIONS 预检路由。路由显式 `cors: false` 或 `cors: {enabled: false}` 时不因 CORS 生成预检；`use` 中间件绑定仍可能需要预检路由。
+
 ## 6. 动作与简写
 
 每条路由只能有一个终结动作。治理字段可以配合动作，但不能同时配置 `proxy` 和 `spa` 等两个动作。
@@ -446,7 +478,7 @@ spa: ./dist
 |---|---|---|---|
 | `proxy` | `proxy: localhost:8080` | `proxy: {to: [...], timeout: 5s, lb: least_conn}` | 反向代理到上游地址或发现服务 |
 | `service` | `service: orders` | `proxy: {service: orders}` | 快捷引用在 `services:` 中定义的命名后端 |
-| `serve` | `serve: ./public` | `serve: {root: ./public, index: index.html}` | 提供本地静态文件，`file_server` 是同义写法 |
+| `file_server` | `file_server: ./public` | `file_server: {root: ./public, index: index.html}` | 提供本地静态文件（旧名 `serve` 仍兼容） |
 | `spa` | `spa: ./dist` | `serve: {root: ./dist, spa: true}` | 单页应用，未命中文件时回退到 `index.html` |
 | `php` | - | `php: {root: /var/www, upstream: unix:///run/php-fpm.sock}` | PHP-FPM 网站，内置目录首页与回退 |
 | `respond` | `respond: ok` | `respond: {status: 200, body: ok, content_type: text/plain}` | 直接返回固定状态码与响应正文 |
@@ -462,14 +494,14 @@ spa: ./dist
 
 | 属性 | 类型 | 简写形式 | 默认值 | 作用与深入说明 |
 |---|---|---|---|---|
-| `to` / `servers` | 字符串 / 列表 | `to: localhost:8080` | 无 | 静态后端物理地址列表（`host:port`）。多个地址用逗号或列表指定，自动形成负载均衡池。`to` 与 `servers` 互为别名（不可同时出现）。 |
+| `to`（旧名 `servers`） | 字符串 / 列表 | `to: localhost:8080` | 无 | 静态后端物理地址列表（`host:port`）。多个地址用逗号或列表指定，自动形成负载均衡池。`to` 与旧名 `servers` 不可同时出现。 |
 | `service` | 字符串 | `service: orders` | 无 | 引用在 `services:` 中预先定义的命名后端资源。引用 Service 时，路由层不能重复覆盖其后端连接属性。 |
 | `discovery` | 字符串 / 对象 | `discovery: orders` | 无 | 动态服务发现后端。标量字符串为注册服务名；对象形式支持 `name` 及硬/软标签选择器 `selector: {match: {...}, meta: {...}}`。与静态地址互斥。 |
 | `timeout` | 字符串 / 整数 | `timeout: 5s` | 全局默认 (30s) | 后端响应超时。支持带时间单位字符串（如 `5s`, `500ms`, `2m`）或整秒数字。 |
 | `retry` | 整数 / 对象 | `retry: 2` 或 `retry: {attempts: 2}` | `0` (不重试) | 请求后端失败时向其他可用实例重试的最大次数。 |
-| `lb` / `loadbalancer` | 字符串 / 对象 | `lb: least_conn` | `round_robin` | 负载均衡算法策略。可选：`round_robin` (轮询), `least_conn` (最少连接), `ip_hash` (IP 哈希), `p2c_least_conn` (P2C 最少连接)。对象形式支持 `{strategy, server: {port, scheme}, serverstransport}`。 |
-| `health` / `healthcheck` | 字符串 / 对象 | `health: /health` | 无 | 后端主动存活健康检查探针。标量为检测路径；对象形式支持 `path: /health` 及探测周期 `interval: 10s`。 |
-| `circuitbreaker` | 对象 | `circuitbreaker: {...}` | 无 | 后端熔断器保护机制。包含 `enabled` (bool), `timeout` (熔断开启时长秒), `maxrequests` (半开状态放行请求数), `tripthreshold` (连续触发熔断的失败次数)。 |
+| `lb`（旧名 `load_balancer`、`loadbalancer`） | 字符串 / 对象 | `lb: least_conn` | `round_robin` | 负载均衡算法策略。可选：`round_robin` (轮询), `least_conn` (最少连接), `ip_hash` (IP 哈希), `p2c_least_conn` (P2C 最少连接)。对象形式支持 `{strategy, server: {port, scheme}, servers_transport}`。 |
+| `health`（旧名 `health_check`、`healthcheck`） | 字符串 / 对象 | `health: /health` | 无 | 后端主动存活健康检查探针。标量为检测路径；对象形式支持 `path: /health` 及探测周期 `interval: 10s`。 |
+| `circuit_breaker` | 对象 | `circuit_breaker: {...}` | 无 | 后端熔断器保护机制。包含 `enabled` (bool), `timeout` (熔断开启时长秒), `max_requests` (半开状态放行请求数), `trip_threshold` (连续触发熔断的失败次数)。 |
 | `resolver` | 字符串 | `resolver: internal-dns` | 全局 DNS | 引用全局配置中定义的上游 DNS 解析器名称。 |
 
 **内联 Proxy 完整配置示例：**
@@ -487,16 +519,18 @@ site: example.com
     health:
       path: /healthz
       interval: 5s
-    circuitbreaker:
+    circuit_breaker:
       enabled: true
       timeout: 30
-      tripthreshold: 5
+      trip_threshold: 5
   strip_prefix: true
 ```
 
-### 6.2 静态文件与单页应用 (`serve` / `file_server` / `spa`)
+### 6.2 静态文件与单页应用 (`file_server` / `spa`)
 
-`serve`（同义词 `file_server`）用于对外提供本地静态文件，`spa` 专门提供单页应用回退：
+站点级 `root` 可为文件动作与 PHP 提供默认目录，仅在动作未声明自己的 `root` 时继承。显式空字符串、纯空白或 null 会报错，不会静默改用站点目录。
+
+`file_server`（旧名 `serve` 仍兼容）用于对外提供本地静态文件，`spa` 专门提供单页应用回退：
 
 | 属性 | 类型 | 简写形式 | 默认值 | 作用与说明 |
 |---|---|---|---|---|
@@ -504,7 +538,7 @@ site: example.com
 | `index` | 字符串 | - | `index.html` | 目录访问时的默认首页文件名。 |
 | `file` | 字符串 | - | 无 | 直接提供指定的单一文件（如用于根路由提供下载或站点图标）。 |
 | `spa` | 布尔值 | `spa: ./dist` 自动为 true | `false` | 是否开启单页应用 (SPA) 路由回退。找不到对应静态文件时自动回退至 `index.html`，保障前端 History 路由。 |
-| `browse` / `allow_browse` | 布尔值 | - | `false` | 是否允许列出目录下的文件列表（适用于下载站或共享目录）。 |
+| `allow_browse`（旧名 `browse`） | 布尔值 | - | `false` | 是否允许列出目录下的文件列表（适用于下载站或共享目录）。 |
 | `show_hidden` | 布尔值 | - | `false` | 是否允许访问以 `.` 开头的隐藏文件。默认拒绝访问。 |
 | `cache_control` | 字符串 | - | 无 | 注入静态响应的 `Cache-Control` 头（如 `public, max-age=31536000, immutable`）。 |
 | `try_files` | 字符串列表 | - | 无 | 自定义文件探测顺序候选列表（如 `["{path}", "{path}.html", "/index.html"]`）。 |
@@ -517,7 +551,7 @@ site: example.com
 site: example.com
 # 静态资源目录（带缓存控制）
 /static:
-  serve:
+  file_server:
     root: /var/www/assets
     cache_control: "public, max-age=604800"
 # 站点兜底单页应用
@@ -679,6 +713,15 @@ notify:
 
 复杂的动态 subject、独立 stream/consumer 绑定或其他高级 NATS 功能仍使用完整 `action: {type: nats, ...}`。从完整配置迁移时，自动生成的名称可能不同，不会自动迁移旧 consumer 进度；应保留原绑定配置，或规划切换并同步当前业务状态。自动 stream 的 subject 不得与已有其他 stream 重叠。
 
+### 策略与重定向简写
+
+- `cache: 30s` 表示开启代理缓存，TTL 为 30 秒；时长必须为正整秒。
+- `redirect: "301 https://example.com"`、`redirect: "308 /new-path"` 可以同时指定状态码与目标。状态码支持 301、302、303、307、308；没有前缀仍为 302。
+- `cors: true` 允许 `*`；`cors: [https://app.example.com]` 允许列出的来源；`cors: false` 关闭继承策略。
+- `waf: true` 开启阻断；`waf: low`、`medium`、`high` 同时设置敏感度；`waf: false` 关闭继承策略。
+
+V2 中声明 `waf`、`circuit_breaker`、`remote_auth` 或 `transports.<name>.tls` 映射即默认 `enabled: true`，显式 `enabled: false` 保留。该规则只作用于 V2，不改变旧 YAML 或 Tag DSL 的语义。
+
 ## 7. 路由选择与执行顺序
 
 先选中站点，再在站点内选择路由，最后执行该路由的治理和动作。
@@ -717,27 +760,41 @@ spa: ./www
 
 站点 `request_headers` 用于代理请求；站点 `response_headers` 用于全部动作。路由的同名头覆盖站点值。站点 `use` 可为各路由绑定公共中间件。
 
-### 8.2 根路由治理与站点继承不同
+### 8.2 站点治理默认值与路由覆盖
 
-只有一个根动作时，可以直接给它配置治理字段：
+站点级 `compress`、`cors`、`auth`、`remote_auth`、`ids`、`waf`、`circuit_breaker`、`tracing`、`log_level`、限流和连接数限制字段，作为默认策略继承到所有非内部路由，包括根部兜底动作。路由显式声明同名字段时就近覆盖；对象整体替换，不深度合并。路由导入 snippet 后得到的字段也优先于站点默认值。
 
 ```yaml
 site: example.com
 compress: true
+waf: high
+/api:
+  proxy: localhost:8080
+/public:
+  waf: false
+  compress: false
+  respond: public
 spa: ./www
 ```
 
-有子路由时，根动作的治理需要放到显式 `/` 路由中：
+公开路由可以用 `auth: false`、`remote_auth: false`、`circuit_breaker: false`、`ids: false` 清除对应的继承策略。内部路由不继承这些治理默认值。若只希望处理根部兜底，应在显式 `/` 路由内声明。仅适用于代理的 `cache`、重写及路径转换仍在路由内配置；`ip_restriction`、`max_request_body_size` 等既有站点约束保持站点级含义。
+
+
+限流与连接数限制会在继承前统一结构化和扁平写法。重新声明 `rate_limit` 会替换继承的速率、key、algorithm、window、policy 整组设置；重新声明 `limit_conn` 会替换继承的数量与 key。若仅声明 `rate_limit_key`、`limit_conn_key` 等附属字段，则保留继承的主值并覆盖该字段。本地覆盖导入 snippet 时也遵循相同规则。`rate_limit: false`、`limit_conn: false` 关闭继承的限制并移除其继承附属字段。同一层同时声明某个子字段的结构化和扁平写法，仍然报错。
 
 ```yaml
-site: example.com
-/api: localhost:8080
-/:
-  compress: true
-  spa: ./www
+site: limits.example.com
+rate_limit: {rate: 100, key: ip, algorithm: sliding_window, window: 10s}
+limit_conn: {limit: 50, key: ip}
+/api:
+  rate_limit_key: route  # 保留速率 100 及继承的 algorithm/window。
+  limit_conn_key: global
+  proxy: localhost:8080
+/login:
+  rate_limit: {rate: 10, key: ip}  # 整组替换继承的限流设置。
+  limit_conn: false
+  proxy: localhost:8080
 ```
-
-这里的压缩只绑定到 `/` 路由。要为所有路由绑定公共能力，使用站点 `use`，不要把根部的 `auth`、`cors`、`rate_limit` 理解为自动继承字段。
 
 ### 8.3 路由治理策略属性全览 (CORS、鉴权、限流、缓存、改写等)
 
@@ -773,7 +830,7 @@ cors:
 |---|---|---|---|---|
 | `type` | 全部 | 字符串 | 必需 | 认证机制类型。可选值：`basic`、`jwt`、`sso`。 |
 | `realm` | basic | 字符串 | `"Restricted"` | HTTP Basic 认证提示域。 |
-| `users` | basic | 键值映射 | 无 | 用户名到 SHA-256 密码哈希的映射字典。格式为 `{username: sha256_hash}`（明文密码不会被保存）。 |
+| `users` | basic | 键值映射 | 无 | 用户名映射到 bcrypt 哈希。用 `litegate -hash` 或 `htpasswd -B` 生成。加载时拒绝明文和 SHA-256。 |
 | `permissions` | basic | 键值映射 | 无 | 用户细粒度权限映射。键为用户名，值为 `"rw"` (读写) 或 `"ro"` (只读)。 |
 | `jwks_url` | jwt | 字符串 | 无 | 远程 JWKS 公钥端点 URL（网关自动拉取公钥并验证签名）。 |
 | `issuer` | jwt | 字符串 | 无 | 期望匹配的 JWT `iss` 签发者字段（校验不匹配则拒绝）。 |
@@ -790,7 +847,7 @@ auth:
   type: basic
   realm: "Admin Area"
   users:
-    admin: "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918"  # sha256("admin")
+    admin: "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"  # 替换为自己的 bcrypt 哈希
   permissions:
     admin: rw
 
@@ -808,17 +865,17 @@ auth:
 
 | 属性 | 类型 | 默认值 | 作用与说明 |
 |---|---|---|---|
-| `rate_limit` | 浮点数 / 整数 / 对象 | 无 | 允许的最高请求速率 QPS。简写支持单数字（如 `rate_limit: 100`）；对象支持 `{rate: 100, key: '{client_ip}'}`。 |
+| `rate_limit` | 浮点数 / 整数 / 对象 | 无 | 允许的最高请求速率 QPS。简写支持单数字（如 `rate_limit: 100`）；对象支持 `{rate: 100, key: ip}`。 |
 | `rate_limit_policy` | 字符串 | `static` | 限流算法。`static` 为固定速率令牌桶；`adaptive` 为根据后端实例健康状况自适应调节。 |
-| `rate_limit_key` | 字符串 | `route` | `route` 按站点和路由共享额度，`ip` 按客户端 IP 分桶；也可写 `rate_limit: {rate: 10, key: ip}`。不支持请求头或租户表达式。 |
+| `rate_limit_key` | 字符串 | `route` | `route` 按站点和路由共享额度，`ip` 按客户端 IP 分桶；也可写 `rate_limit: {rate: 10, key: ip}`。也支持 `header:X-Tenant`、`cookie:sid`、`query:tenant` 和 `jwt:sub`（需 JWT 认证）。 |
 | `limit_conn` | 整数 | 无 | 最大并发连接数限制（如 `limit_conn: 20`）。单 key 超过最大并发直接返回 429。 |
 | `limit_conn_key` | 字符串 | `{client_ip}` | 并发限制的区分维度键。 |
 
 ```yaml
-# 每秒最多 50 次请求，按请求头中的 API Key 区分
+# 每个客户端 IP 每秒最多 50 次请求
 rate_limit:
   rate: 50
-  key: "{header.X-API-Key}"
+  key: ip
 rate_limit_policy: static
 
 # 单客户端 IP 最大限制 10 个并发连接
@@ -944,7 +1001,7 @@ https: true
       max_body_size: 1MiB
 ```
 
-**`openapi-md5` 已在默认入口内置注册，使用更新后编译的 LiteGate 即可。** 后端地址为示例；options 由该插件解释，不是所有 IDS 插件的通用参数。配置与协议见 [OpenAPI MD5 IDS 插件](../../openapi-md5-ids-plugin.md)。
+**`openapi-md5` 默认不随二进制编译，需要使用 `go build -tags openapi_md5 ./cmd/litegate` 显式启用，编译启用后即可使用。** 后端地址为示例；options 由该插件解释，不是所有 IDS 插件的通用参数。配置与协议见 [OpenAPI MD5 IDS 插件](../../openapi-md5-ids-plugin.md)。
 
 请求流程：匹配站点 → 匹配 `/api` 路由 → Provider `Evaluate` → 放行后执行 proxy，或直接返回拒绝响应。默认保留 `/api` 前缀。其他路由不会自动继承这里的 IDS；Hybrid 中的动态路由也不会获得文件 `/api` 的 IDS 配置。
 
@@ -980,7 +1037,7 @@ mirror:
 | 属性 | 类型 | 作用与说明 |
 |---|---|---|
 | `request_headers` | 键值映射 | 向上游转发的请求头字典。仅对代理动作生效。键前缀加 `-`（如 `-Cookie`）表示移除该请求头。支持占位符。 |
-| `response_headers` | 键值映射 | 返回给客户端的响应头字典。对所有动作生效。键前缀加 `-` 表示移除该响应头。 |
+| `response_headers` | 键值映射 | 返回给客户端的响应头字典。对所有动作生效。键前缀加 `-` 表示移除该响应头。 支持请求占位符，如 `X-Req: "{path}"`。`+Vary: Accept-Encoding` 追加并保留已有值，`?X-Name` 仅在缺失时设置。同一层每个头只能指定一种操作。 |
 | `use` | 字符串 / 列表 | 引用在站点 `middlewares:` 中预定义的中间件（如 `use: [cors-policy, zip]`）。 |
 | `import` | 字符串 / 列表 | 引用在站点 `snippets:` 中预定义的配置片段（如 `import: [api-governance]`）。 |
 
@@ -1006,7 +1063,7 @@ site: api.example.com
   # 速率与并发防护
   rate_limit:
     rate: 100
-    key: "{header.X-User-Id}"
+    key: ip
   limit_conn: 15
   # 响应缓存
   cache:
@@ -1040,11 +1097,19 @@ redirect:
 | 占位符 | 含义 | 示例用途 |
 |---|---|---|
 | `{uri}` | 路径与查询参数 | 跨域跳转保留请求地址 |
+| `{query}` | 原始查询串，不含 `?` | 保留编码和重复参数 |
+| `{scheme}` | 与 `{proto}` 相同 | `http` 或 `https` |
 | `{path}` | 请求路径 | 路径相关的动态值 |
 | `{host}` | 请求主机 | 生成与请求域名相关的值 |
 | `{header.X-Tenant}` | 指定请求头的值 | 向后端传递请求上下文 |
 
 占位符由支持它的功能在请求处理中替换，不是 YAML 对整个文件进行变量插值。不能假设 `site`、文件目录或所有后端字段都支持任意占位符。
+
+响应头中的 `{path}` 反映 `rewrite` 改写后的路径。代理的 `strip_prefix` 只改变发给上游的路径。要获取原始路径，请用 `{original_path}`。未知占位符如 `{remote_ip}` 会触发加载告警并原样保留，客户端 IP 请用 `{ip}`。站点级 `+` 追加操作在内部转发时只执行一次，内部路由显式声明的追加操作仍生效。
+
+Basic 和 SSO 的本地用户都使用 bcrypt 哈希。后端 URL 中的 `#` 开始片段，片段不会发到上游。路径中要传递字面量 `#` 请写 `%23`。
+
+迁移时，`redirect` 不接受 `strip_prefix`，需要去前缀时可用 `redirect_regex`。错误页的 `body` 是静态正文，动态内容请用 `template`。网关对解码后路径含回车或换行的请求返回 403。
 
 模板动作使用的 `{{ ... }}` 是另一套模板语法，见 [Template](../04-actions/template.md)。
 
@@ -1071,7 +1136,7 @@ snippets:
 
 片段不能定义站点地址、匹配条件、路由、终结动作或 Service 等资源。它也没有参数，不用于导入任意文件。
 
-合并规则：普通治理字段重复时报错，不进行对象深层合并；请求头和响应头按头名合并，本地值优先；同级导入片段的同名头冲突时报错；`use` 按引用顺序合并并去重。
+合并规则：平行导入的多个 snippet 定义同一治理字段仍报错；本地显式字段允许整体替换导入默认值，不深度合并。Header 按名称合并，本地值优先，平行导入 Header 冲突仍报错；`use` 按导入顺序合并并去重。
 
 **用片段还是命名中间件？** 片段在编译时复制进每条路由，每条路由各有一份实例和运行时状态；`use: name` 引用同一个命名中间件定义。对 `rate_limit`、`limit_conn` 这一点有实际差别：片段（或内联）里的限流按路由各自计数，命名中间件则由站点内所有引用它的路由共用一份计数。
 
@@ -1088,7 +1153,7 @@ snippets:
 ```yaml
 matchers:
   api:
-    prefix: /api
+    path_prefix: /api
 snippets:
   security:
     response_headers:
@@ -1113,14 +1178,14 @@ spa: ./www
 片段设计宗旨是**提取公共路由治理策略**，其属性与路由治理字段完全对齐。
 
 **片段内允许定义的属性：**
-- **全部路由级治理字段**：`cors`、`auth`、`rate_limit`、`rate_limit_policy`、`rate_limit_key`、`limit_conn`、`limit_conn_key`、`cache`、`strip_prefix`、`prepend_prefix`、`rewrite`、`compress`、`ip_restriction`、`waf`、`remote_auth`、`ids`、`mirror`、`upstream_client`、`log_level`、`tracing`、`on_success`、`on_error`、`flush_interval`。
+- **全部路由级治理字段**：`cors`、`auth`、`rate_limit`、`rate_limit_policy`、`rate_limit_key`、`limit_conn`、`limit_conn_key`、`cache`、`strip_prefix`、`prepend_prefix`、`rewrite`、`compress`、`ip_restriction`、`waf`、`circuit_breaker`、`remote_auth`、`ids`、`mirror`、`upstream_client`、`log_level`、`tracing`、`on_success`、`on_error`、`flush_interval`。
 - **请求与响应头**：`request_headers`、`response_headers`。
 - **引用关系**：`use`（可引用命名中间件）、`import`（片段可嵌套导入其他片段，严禁循环引用）。
 
 **片段内严禁定义的属性：**
 - **站点地址与入口**：`site`、`https`、`port`、`entrypoints` 等。
 - **路由拓扑与匹配**：`routes` 列表、路径键（如 `/api:`）、`match` 条件。
-- **终结动作**：`proxy`、`serve`、`spa`、`respond`、`redirect`、`php` 等（终结动作必须由具体路由决定）。
+- **终结动作**：`proxy`、`file_server`、`spa`、`respond`、`redirect`、`php` 等（终结动作必须由具体路由决定）。
 - **资源声明**：`services`、`transports`、`middlewares`、`matchers`（命名资源必须在站点或共享文件的顶层声明）。
 
 ## 11. 中间件、Service 与 Transport
@@ -1133,7 +1198,7 @@ spa: ./www
 | Snippet | 哪些配置可以复用？ | `import: name` |
 | Middleware | 请求或响应要经过什么处理？ | `use: name` 或名称列表 |
 | Service | 如何选择、连接和治理后端？ | `service: name` |
-| Transport | 上游连接使用什么传输设置？ | `loadbalancer.serverstransport` |
+| Transport | 上游连接使用什么传输设置？ | `lb.servers_transport` |
 
 ### 11.1 命名中间件 (`middlewares`)
 
@@ -1145,6 +1210,8 @@ spa: ./www
 |---|---|---|---|
 | `type` | 字符串 | 是 | 中间件类型。支持内置类型：`compress`、`headers`、`ip_restriction`、`rate_limit`、`limit_conn`、`cors`、`waf`、`basic_auth`、`jwt`、`circuit_breaker`、`remote_auth`、`rewrite`、`trace` 等。 |
 | `config` | 键值映射 | 否 | 该中间件的特定配置参数字典。例如 headers 类型的 `response.X-Custom: value`。 |
+
+命名 `headers` 中间件的 `response.Set-Cookie` 保留其他 Cookie，仅替换名称、Domain 和 Path 均相同的 Cookie。需要显式删除全部 Cookie 时，使用 `response.-Set-Cookie: ""`。其他响应头仍按原有替换语义处理。
 
 ```yaml
 site: example.com
@@ -1158,7 +1225,7 @@ middlewares:
     config:
       response.X-Content-Type-Options: nosniff
       response.X-Frame-Options: SAMEORIGIN
-middlewares: [zip, secure-headers]
+use: [zip, secure-headers]
 /api: localhost:8080
 spa: ./www
 ```
@@ -1169,13 +1236,13 @@ spa: ./www
 
 | 属性 | 类型 | 简写形式 | 默认值 | 作用与说明 |
 |---|---|---|---|---|
-| `to` / `servers` | 字符串列表 | - | 无 | 静态后端上游地址列表（如 `["10.0.1.10:8080", "10.0.1.11:8080"]`）。与 `discovery` 互斥。`to` 与 `servers` 为同义词。 |
+| `to`（旧名 `servers`） | 字符串列表 | - | 无 | 静态后端上游地址列表（如 `["10.0.1.10:8080", "10.0.1.11:8080"]`）。与 `discovery` 互斥。`servers` 是 `to` 的旧名。 |
 | `discovery` | 字符串 / 对象 | `discovery: orders` | 无 | 动态服务发现。标量为服务名；对象支持 `name: orders` 以及 `selector: {match: {...}, meta: {...}}` 实例标签选择器。 |
 | `timeout` | 字符串 | - | 全局默认 (30s) | 后端响应超时时间。支持带单位字符串，如 `5s`, `500ms`, `2m`。 |
 | `retry` | 整数 / 对象 | `retry: 2` | `0` (不重试) | 请求失败时重试其他实例的次数。对象形式为 `retry: {attempts: 2}`。 |
-| `lb` / `loadbalancer` | 字符串 / 对象 | `lb: least_conn` | `round_robin` | 负载均衡算法与传输绑定。可选：`round_robin`, `least_conn`, `ip_hash`, `p2c_least_conn`。对象形式：`{strategy: least_conn, serverstransport: backend-tls}`。 |
-| `health` / `healthcheck` | 字符串 / 对象 | `health: /health` | 无 | 主动存活检测探针。标量为健康检查路径；对象形式支持 `{path: /health, interval: 10s}`。 |
-| `circuitbreaker` | 对象 | - | 无 | 熔断保护。包含 `enabled` (bool), `timeout` (熔断开启时长秒), `maxrequests` (半开状态放行数), `tripthreshold` (连续失败触发数)。 |
+| `lb`（旧名 `load_balancer`、`loadbalancer`） | 字符串 / 对象 | `lb: least_conn` | `round_robin` | 负载均衡算法与传输绑定。可选：`round_robin`, `least_conn`, `ip_hash`, `p2c_least_conn`。对象形式：`{strategy: least_conn, servers_transport: backend-tls}`。 |
+| `health`（旧名 `health_check`、`healthcheck`） | 字符串 / 对象 | `health: /health` | 无 | 主动存活检测探针。标量为健康检查路径；对象形式支持 `{path: /health, interval: 10s}`。 |
+| `circuit_breaker` | 对象 | - | 无 | 熔断保护。包含 `enabled` (bool), `timeout` (熔断开启时长秒), `max_requests` (半开状态放行数), `trip_threshold` (连续失败触发数)。 |
 | `resolver` | 字符串 | - | 全局 DNS | 引用全局配置中定义的上游 DNS 解析器视图名称。 |
 
 **命名 Service 完整定义与引用示例：**
@@ -1198,10 +1265,10 @@ services:
     health:
       path: /healthz
       interval: 10s
-    circuitbreaker:
+    circuit_breaker:
       enabled: true
       timeout: 60
-      tripthreshold: 5
+      trip_threshold: 5
   # 动态服务发现服务（带实例选择器）
   order-backend:
     discovery:
@@ -1210,9 +1277,9 @@ services:
         match: {env: production}
         meta: {version: v2}
     timeout: 5s
-    loadbalancer:
+    lb:
       strategy: round_robin
-      serverstransport: backend-tls
+      servers_transport: backend-tls
 # 路由按名引用
 /api/users:
   service: user-backend
@@ -1224,13 +1291,14 @@ services:
 
 ### 11.3 传输配置 (`transports`)
 
-在 `transports:` 字典下定义网关与后端上游通信时的传输通道特性（例如后端 TLS 加密或双向 mTLS 认证）。后端通过 `loadbalancer.serverstransport` 按名称引用：
+在 `transports:` 字典下定义网关与后端上游通信时的传输通道特性（例如后端 TLS 加密或双向 mTLS 认证）。后端通过 `lb.servers_transport` 按名称引用：
 
 | 属性 | 类型 | 必需 | 说明 |
 |---|---|---|---|
-| `tls.enabled` | 布尔值 | 是 | 是否在此上游传输通道中启用 TLS 加密。 |
-| `tls.insecureskipverify` | 布尔值 | 否 | 是否跳过后端 TLS 证书与主机名验证（测试环境或自签名后端可用）。默认 false。 |
-| `tls.clientcertificate` | 字符串 | 否 | 客户端身份名称，目前仅支持 `litemesh`，使用 LiteMesh 身份向上游执行 mTLS 认证；不支持证书文件路径。使用时不得启用 `insecureskipverify`。 |
+| `tls.enabled` | 布尔值 | 否 | 声明 TLS 映射时默认 true；显式 false 关闭。 |
+| `tls.insecure_skip_verify` | 布尔值 | 否 | 是否跳过后端 TLS 证书与主机名验证（测试环境或自签名后端可用）。默认 false。 |
+| `tls.client_certificate` | 字符串 | 否 | 客户端身份名称，目前仅支持 `litemesh`，使用 LiteMesh 身份向上游执行 mTLS 认证。使用时不得启用 `insecure_skip_verify`。 |
+| `tls.client_cert_file`, `tls.client_key_file` | 字符串 | 否 | 上游 mTLS 客户端证书与私钥文件路径。必须成对设置，不能与 `client_certificate: litemesh` 混用。 |
 
 ```yaml
 site: example.com
@@ -1239,19 +1307,32 @@ transports:
   backend-tls:
     tls:
       enabled: true
-      insecureskipverify: false
-      clientcertificate: litemesh
+      insecure_skip_verify: false
+      client_certificate: litemesh
 services:
   secure-orders:
     to: https://internal.order-service.local:8443
-    loadbalancer:
+    lb:
       strategy: least_conn
-      serverstransport: backend-tls
+      servers_transport: backend-tls
 /orders:
   service: secure-orders
 ```
 
-上述 mTLS 示例需要网关已配置可用的 LiteMesh 身份。仅需单向 TLS 时，省略 `clientcertificate`。
+上述 mTLS 示例需要网关已配置可用的 LiteMesh 身份。仅需单向 TLS 时，省略 `client_certificate`。
+
+### 后端与传输配置的 snake_case 别名
+
+V2 同时接受 snake_case 和历史紧凑拼写；同一字段同时使用两种拼写会报错。
+
+| 范围 | 推荐别名 |
+|---|---|
+| 服务 | `to`、`lb`、`health`、`circuit_breaker`（旧名 `servers`、`load_balancer`/`loadbalancer`、`health_check`/`healthcheck`、`circuitbreaker` 仍兼容并给出告警） |
+| 熔断器 | `slow_threshold_ms`、`minimum_requests`、`failure_ratio`、`max_requests`、`trip_threshold`、`window_seconds` |
+| 健康检查 | `healthy_threshold`、`unhealthy_threshold`、`grpc_service`、`initial_ready` |
+| 重试 / 负载均衡 | `initial_interval`、`on_status`、`servers_transport` |
+| 传输 | `dial_timeout`、`tls_handshake_timeout`、`response_header_timeout`、`idle_conn_timeout`、`max_idle_conns_per_host`、`max_conns_per_host`、`server_name`、`root_ca` |
+| 传输 TLS | `server_name`、`root_ca`、`insecure_skip_verify`、`client_certificate`, `client_cert_file`, `client_key_file` |
 
 ## 12. 注释、环境变量与路径
 
@@ -1296,12 +1377,12 @@ litegate -t -config config.yaml
 | `site: *:9090` | 给 `*` 开头的字符串加引号，或改成 `site: :9090` |
 | 地址带端口又写 `port` / `entrypoints` | 选择一种入口声明方式 |
 | `/api` 下同时有 `proxy` 和 `spa` | 每条路由只保留一个动作；SPA 放到站点根部兜底 |
-| `/api` 下再写 `match` | 改成 `routes` 列表里的匹配条件 |
+| `/api` 下再写 `match.path` 或 `match.path_prefix` | 删除重复路径条件；Header、Query 条件可以保留 |
 | `/goapi` 与 `~/goapi` 同时存在 | 按大小写需求保留其中一个 |
 | 精确 `path` 搭配 `strip_prefix: true` | 使用前缀匹配，或明确填写要删除的前缀字符串 |
 | `proxy: orders` 被当作后端地址 | 定义 `services.orders`，使用 `service: orders` |
-| 有子路由，根部直接写 `auth` / `cors` | 放到显式 `/` 路由；全站处理用站点 `use` |
-| `import` 后治理字段重复 | 删除冲突字段；片段不是任意对象覆盖机制 |
+| 只希望治理策略作用于根部兜底 | 放到显式 `/` 路由；站点顶层默认值会继承到非内部路由 |
+| 平行导入的 snippet 字段冲突 | 在一个 snippet 内定义该字段；本地字段可以整体覆盖导入默认值，不深度合并 |
 | 未定义的中间件、片段或 Service | 先定义对应资源，再引用名称 |
 | 后端返回 404，却没有进入 SPA | 已选中代理路由，不会继续执行另一个动作 |
 | `ech: true` 报错未指定公共域名 | 全局配置了多个 ECH 组时必须明确指定公共域名（如 `ech: ech.example.com`） |
@@ -1545,3 +1626,75 @@ services:
 | 同路径临时人工接管 | 明确比较匹配条件与 `priority`，不要逐字段混合两条路由 |
 
 部署后同时检查发现源连接、标签校验日志、运行时站点分类和最终路由。`litegate -t` 可以校验文件，却不能替代检查未来从注册中心上报的每一份动态标签。
+
+### GeoIP 路由条件
+
+`match.rule` 支持 `GeoCountry("CN", "HK")` 和 `GeoASN("13335")`，可与路径、方法、`ClientIP()` 等条件组合。需要启用相应全局 GeoIP 数据源。未知结果不匹配地域条件，取反后仍为未知；使用显式兜底路由。`ClientIP()` 优先使用入口已解析的真实客户端 IP。完整上游分流示例见 [GeoIP 第 10 节](../05-middleware/geoip.md#10-l7-按国家或-asn-选择上游)。
+<!-- path-shortcuts -->
+
+### 同路径条件规则简写
+
+`=/path` 表示精确路径，`/path` 表示前缀。路径下可以写代理地址、规则对象或非空规则列表，`match` 条件与路径取交集，不要再设置 `match.path` 或 `match.path_prefix`。
+
+```yaml
+site: oauth.example.com
+=/oauthcallback:
+  - match: {query: {state: "~new_*"}}
+    rewrite: /new_oauthcallback
+    proxy: 192.168.33.203:9091
+  - proxy: 127.0.0.1:9091
+=/new_oauthcallback: 192.168.33.203:9091
+```
+
+显式 `priority` 优先，其次保留路径匹配优先级和 YAML 对 Catalog 的来源优先级。在同一路径、相同大小写模式、优先级及来源内，只将无条件兜底排到条件路由之后，条件路由之间保持书写顺序，不按条件数量推断具体程度。这项兜底规则适用于 v2、旧 YAML 和 Catalog 路由，不仅限于路径键列表。相互重叠的条件请按业务顺序声明，或设置显式 `priority`。
+
+`match.header` 和 `match.query` 使用相同的值匹配语法：`*` 表示任意字符序列，默认区分大小写；以 `~` 开头则忽略大小写，例如 `new_*` 和 `~new_*`。不含通配符的普通字符串仍精确匹配，`regex:` 直接使用正则，不做通配转换。列表中的值按“或”匹配，例如 `header: {X-Gray-Tag: [canary, gray_*]}`。
+
+需要字面匹配 `*`、前导 `~` 或 `regex:` 时，使用 `literal:` 前缀，例如 `header: {Accept: 'literal:*/*', X-Token: 'literal:~token'}`。前缀本身不参与匹配。引号只控制 YAML 解析，不会关闭通配匹配；原先依赖这些值精确匹配的配置需要迁移。`header` / `query` 中的 `regex:` 值会在加载时进行编译校验，列表内的正则也一样；无效正则会直接报错。
+
+`rewrite: /new_oauthcallback` 直接替换整个路径，不执行正则或变量展开，保留查询参数。静态路径包含 `$` 或 `{` 时会在加载时报错；捕获组请使用 `rewrite.path` 的正则形式。标准 HTTP 方法必须大写；`method: get` 和 `Method('get')` 会报错并提示使用 `GET`，自定义扩展方法仍区分大小写。
+
+### 多路径和服务简写
+
+路径键支持以下四种形式：
+
+| 写法 | 匹配范围 | 大小写 |
+| --- | --- | --- |
+| `/path` | 前缀，保留路径边界检查 | 区分 |
+| `~/path` | 前缀，保留路径边界检查 | 忽略 |
+| `=/path` | 精确路径 | 区分 |
+| `~=/path` | 精确路径 | 忽略 |
+
+路径键、`match.path`、前缀字段、路径列表及静态 `rewrite` 都必须使用解码后的路径，不接受 `%`；旧 YAML 的原生路径字段也遵循此规则。例如写 `=/a b` 或 `rewrite: /a b`，不要写 `/a%20b`。匹配请求时，`/a%2Fb` 解码后等同于 `/a/b`。但 rewrite 输出 `/a/b` 不等于向上游发送 `/a%2Fb`：当前静态和正则路径改写会清除 `RawPath`，无法表达上游所需的编码斜杠区别；依赖该区别的接口应避免路径改写。完整请求与报错示例见 [可执行路由语法参考](../cookbook/08-routing-reference.md)。
+
+方法大小写规则也适用于 Consul/Docker 标签的 `match.methods`、`Method()` 和 `retry.methods`（直接代理动作中为 `retry_methods`）。标准方法的小写误写会产生加载错误或标签诊断，标签图编译器不会为无效方法生成路由。重试列表不再自动转大写，自定义方法按原文精确比较。路由诊断接口和 MCP 的 `lookup_route` 遇到 `get` 等输入会直接提示改用 `GET`；省略方法时默认 `GET`。
+
+`match.path_ignore_case: true` 可用于单个精确路径、路径列表或通配路径。例如 `match: {path: [/a, /b], path_ignore_case: true}` 也匹配 `/A` 和 `/B`；列表和通配形式会将忽略大小写编入生成的正则。没有 `path` 时启用该开关会报错；前缀请使用 `path_prefix_ignore_case: true` 或 `~/path`。
+
+附加匹配条件相同时，如果两条路径仅大小写不同，且至少一条忽略大小写，则会报 `duplicate normalized match`，与声明顺序无关。例如 `=/OrderPush` 与 `~=/orderpush`、`/GoApi` 与 `~/goapi` 都冲突。两条都区分大小写时，`=/OrderPush` 与 `=/orderpush` 可以并存。附加条件不同的路由仍可用于条件分流。
+
+用逗号将多个完整路径键合并为一组，每项都需要自己的标记。编译时生成独立路由，保留原生匹配优先级，不转为正则；共享的规则列表和治理配置也会逐路径展开。显式路由名会追加 `__path_1`、`__path_2` 等后缀。逗号是分隔符；路径本身包含逗号时，请使用 `routes` 中的 `match.path`。
+
+路径下的标量或标量列表项，若与已声明服务同名，则作为 `service:` 引用；否则，含地址分隔符 `:`、`.` 或 `/` 之一的值按 `proxy:` 地址处理。其他裸标识符会报 `unknown service`，避免服务名拼写错误变成 DNS 故障。需要代理到单标签主机名时，请显式写 `proxy: 名称`。共享文件 `sites/_shared.yaml` 也支持 `services:`；共享服务作为站点默认值，同名本地服务优先。
+
+共享服务可用 `lb.servers_transport` 引用站点内的 `transports`。共享文件单独解析时仍校验服务设置，但将 transport 引用检查延后到合并进站点后；每个继承该服务的站点必须提供对应 transport，缺失或配置无效都会报错。可用站点本地同名服务覆盖共享定义。
+
+路径键下含多个标量的纯列表会报歧义提示：负载均衡请写 `/api: {proxy: [a:8080, b:8080]}`。条件路由列表仍可在末尾使用单个标量服务名或地址作为兜底。
+
+```yaml
+site: oauth.example.com
+services:
+  new_oauth: {to: 192.168.33.203:9091}
+  old_oauth: {to: 127.0.0.1:9091}
+
+=/oauthcallback:
+  - match: {query: {state: "~new_*"}}
+    rewrite: /new_oauthcallback
+    service: new_oauth
+  - old_oauth
+
+=/new_oauthcallback, =/authorize, =/manual_exchange: new_oauth
+=/oauth, =/yzoldoauthcallback, =/OrderPush: old_oauth
+```
+
+需要让 `/OrderPush` 精确匹配大小写变体时，将该项改为 `~=/OrderPush`。请求头也可用于通配分流，例如 `header: {User-Agent: "~*MicroMessenger*"}`。

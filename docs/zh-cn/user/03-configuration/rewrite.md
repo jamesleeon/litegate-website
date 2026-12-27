@@ -53,9 +53,11 @@ routes:
 
 `pattern` 和 `target` 必须成对配置。建议用 `^`、`$` 限定整条路径：底层使用 `ReplaceAllString`，未加锚点的正则可能替换多个匹配片段。
 
-替换文本支持 `$1`、`${1}` 和命名捕获组引用。捕获组后紧接普通字符时，用 `${1}` 明确边界，例如 `/v${1}suffix`。路径 target 不展开 `{query.x}`、`{header.X}` 等请求变量；这些变量可用于下面的 query `set` / `add`。
+替换文本支持 `$1`、`${1}` 和命名捕获组引用。捕获组后紧接普通字符时，用 `${1}` 明确边界，例如 `/v${1}suffix`；写成 `/v$1suffix` 会被当作名为 `1suffix` 的捕获组。引用 `pattern` 中不存在的捕获组时，配置加载失败；需要字面 `$` 时写 `$$`。路径目标支持 `{query.x}`、`{header.X}` 等请求变量。变量值按路径段转义，点路径段和变量造成的空路径段返回 HTTP 400。
 
 旧版写法 `rewrite.pattern` / `rewrite.target` 仍兼容，但不能与 `rewrite.path` 同时配置。新配置建议使用 `path`。
+
+如果只需要把整条请求路径直接替换为固定路径（不需要正则捕获组或改写 query 参数），可以使用标量简写 `rewrite: /new_path`：它直接替换整条 `URL.Path`（不做正则匹配或变量展开），并原样保留查询串。
 
 ## 3. 查询参数改写
 
@@ -102,7 +104,7 @@ routes:
 
 rename 使用同一份源值快照，不会按 map 遍历顺序串行搬运。例如 `a: b`、`b: c` 将旧 `a` 移到 `b`，旧 `b` 移到 `c`，不会把旧 `a` 连续搬到 `c`。多个源重命名到同一个目标会在加载时拒绝。
 
-`set` / `add` 的值支持路径捕获组及 `{host}`、`{path}`、`{query.x}`、`{header.X}`、`{cookie.x}` 等请求变量。此时 `{path}` 是本次路径改写后的路径；`{query.x}` 读取请求 URL 中的查询参数，不读取正在构建的 query 操作结果，因此不要依赖 `set` 字段之间的先后顺序。query 捕获引用使用 `$1`、`$2` 等写法；当前 query 模板会把花括号解析为请求变量，因此不要照搬路径 target 的 `${1}` 写法。请求提供的字符串只展开一次，例如请求值本身是 `$1` 时，会作为普通文本保留。
+`set` / `add` 的值支持路径捕获组及 `{host}`、`{path}`、`{query.x}`、`{header.X}`、`{cookie.x}` 等请求变量。此时 `{path}` 是本次路径改写后的路径；`{query.x}` 读取请求 URL 中的查询参数，不读取正在构建的 query 操作结果，因此不要依赖 `set` 字段之间的先后顺序。query 捕获引用支持 `$1`、`$2` 和 `${1}` 等写法。请求提供的字符串只展开一次，例如请求值本身是 `$1` 时，会作为普通文本保留。
 
 可以省略 `path`，只配置 `query`。**如果配置了 `path` 却没有匹配成功，整条 rewrite 都跳过，query 操作也不执行。** 想对整条 route 的所有请求改参数时，使用纯 query 改写，或确保路径正则覆盖该 route 的请求。
 
@@ -133,6 +135,18 @@ routes:
 
 `/callback?state=sub.abc` 发往 9002 的 `/sub_callback?state=sub.abc`；其他 `/callback` 请求走 9001。若新服务也接受 `/callback`，删除第一条 route 的 rewrite 即可，分流仍然有效。
 
+上面的配置也可以用 v2 的 `=/path` 精确路径列表简写和静态路径 `rewrite` 写成更紧凑的形式（同路径同优先级下，带条件的路由会自动排在无条件兜底之前）：
+
+```yaml
+site: oauth.example.com
+
+=/callback:
+  - match: {query: {state: "sub.*"}}
+    rewrite: /sub_callback
+    proxy: 127.0.0.1:9002
+  - proxy: 127.0.0.1:9001
+```
+
 这里的 `state` 前缀只负责选路，OAuth 后端仍要校验 state 的随机性、有效期和会话绑定。完整方案见 [单回调地址分流](../09-advanced/oauth-single-callback.md)。
 
 ## 5. 命名 middleware 写法
@@ -146,6 +160,8 @@ middlewares:
   legacy-adapter:
     type: rewrite
     config:
+      method: GET
+      strip_suffix: .html
       path_pattern: '^/legacy/(.*)$'
       path_target: '/api/${1}'
       query_remove: 'debug,internal'
@@ -165,7 +181,7 @@ routes:
 
 ## 6. 编码、签名与排查
 
-- 路径正则匹配解码后的路径。改写后清除 `RawPath`，转发时会重新转义；依赖原始百分号编码形式的协议应特别检查。
+- 路径正则匹配解码后的路径。复制的捕获内容和未匹配的文本保留原始转义，包括 `%2F`。
 - 只改 path 时不重编码 query。执行 query 修改后会按标准 URL 编码生成查询串，参数顺序、空格和百分号编码形式可能变化。
 - 对原始 URI 做签名校验的组件应使用 `{original_uri}` / `{original_path}`，或避免修改参与签名的内容。rewrite 保留原始 URI 的请求上下文；需要交给可信后端时，可用 Action 的 `headers` 显式投射为请求头，见 [Proxy 文档](../04-actions/proxy.md#8-url-rewrite-rewrite)。
 - 配置 query 操作时，畸形查询串返回 `400`；执行 rewrite 后 URI 超过 16 KiB 返回 `414`。路径正则未命中时直接跳过本 rewrite 的处理与检查。

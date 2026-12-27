@@ -11,7 +11,7 @@
 
 | 需求 | 写法 |
 | :--- | :--- |
-| 一个域名(或一个路径)转发到本服务，不需要任何策略 | 快捷模式：最多 4 个标签 |
+| 一个域名(或一个路径)转发到本服务，可覆盖后端地址与端口 | 快捷模式：按需填写域名、地址、端口与路径 |
 | 多个路由、中间件、IDS、超时 / 重试 / 熔断、独立端口 | 命名资源：`litegate.http.routers.*` 等 |
 
 两种写法不能混用。一旦需要任何策略，就整体改写成命名资源。
@@ -42,9 +42,10 @@ litegate.http.routers.orders.match.path_prefix=/api
 
 这两行等价于快捷模式，只是 Router 有了名字 `orders`。没写的部分都有默认值：
 
-- `entrypoints` 不写：挂到 `web` 和 `websecure`。
+- `entrypoints` 不写：挂到 `web` 和 `websecure`；若配置了 `tls.enabled=true` 或 `tls.options`，则自动仅挂到 `websecure`。
 - `service` 不写：没有声明 Service 时转发到注册服务本身(默认策略)；只声明了一个 Service 时用它。
 - 没有 Host 条件：匹配入口上的任意 Host。
+- 自动申请证书：当网关主配置开启 `auto_cert.enabled: true` 且 `443` 端口监听正常时，快捷模式与默认命名路由中挂载到 `websecure` 的公网域名都会自动通过 ACME 申请证书（无需在标签里写 `certresolver`）。只挂载 `entrypoints=web` 的纯 HTTP 路由不会触发申证。
 
 资源名只能用小写字母、数字、`-`、`_`；属性路径全小写。
 
@@ -222,7 +223,7 @@ resources:
       min_version: "1.3"
 ```
 
-使用 `litegate.http.routers.api.middlewares=security@file`、`litegate.http.services.app.loadbalancer.serverstransport=backend@file` 和 `litegate.http.routers.api.tls.options=modern@file` 显式引用。普通名称只查当前服务的局部定义；同名局部资源不能覆盖 `@file`。其他后缀、缺失资源和带限定后缀的声明名称都会被拒绝。局部中间件按 Provider 实例、命名空间和服务隔离，共用 Host 的不同服务也不会互相覆盖。公共中间件使用与标签 DSL 相同的类型和属性。
+使用 `litegate.http.routers.api.middlewares=security@file`、`litegate.http.services.app.loadbalancer.serverstransport=backend@file` 和 `litegate.http.routers.api.tls.options=modern@file` 显式引用。普通名称只查当前服务的局部定义；同名局部资源不能覆盖 `@file`。Docker HTTP 路由和 chain 也可以用 `security@docker` 引用同一 catalog、同一命名空间内的中间件。独立容器标签和 Swarm 服务标签分别解析。定义缺失或冲突时拒绝依赖它的工作负载。局部中间件按 Provider 实例、命名空间和服务隔离，共用 Host 的不同服务也不会互相覆盖。公共中间件使用与标签 DSL 相同的类型和属性。
 
 TLS options 要求入口已经启用 TLS，并在同一 Host 的所有端口生效。有效策略发生冲突时，整套候选配置被拒绝。公共 options 不允许绑定到 catch-all Host；已有旧式 catch-all TLS 配置保持支持，但不能绕过具体 Host 的客户端证书要求。更新策略会保留站点自定义证书和缓存身份。可配置协议版本、TLS 1.2 密码套件及可选或强制客户端认证；不提供命名证书解析器，也不改变统一 ACME 配置。
 

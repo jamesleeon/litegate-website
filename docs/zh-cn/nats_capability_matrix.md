@@ -62,11 +62,11 @@ HTTP 请求 → NATS Request(subject, msg, timeout) → 等待 Reply → 转换�
 ### 3.2 `publish` — 即时异步
 
 ```
-HTTP 请求 → Core NATS Publish → FlushTimeout 确认已交给连接 → HTTP 202
+HTTP 请求 → Core NATS Publish → Flush 确认已交给连接 → HTTP 202
 ```
 
 - `202` 仅表示**消息已进入 NATS 客户端发送链路**,不代表已持久化,更不代表业务已执行
-- `publish_timeout` 内 Flush 失败 → `504`(超时)或 `503`(其他失败)
+- `publish_timeout` 覆盖等待发布连接、初次连接和 Flush。超时返回 `504`，连接不可用返回 `503`，发布权限被拒绝返回 `502`
 
 **适用**:允许丢失、状态会被后续消息覆盖、或仅需"尽力通知"的场景。
 
@@ -147,7 +147,7 @@ SDK 默认对网络错误与 429/502/503/504 重试 2 次;未指定幂等键时�
 - **每个 key 同时只有一个待触发调度**:对同一 `shop_id` 再次预约会覆盖旧的(即改期),不会重复刷新
 - **取消是幂等的**:purge `sched.token.<key>`,调度不存在也返回 `200`
 - **过去的时间立即投递**;超过 `max_delay` → `400`;`@at` 为秒级精度,向上取整
-- 202 响应附带 `schedule.subject` 与 `schedule.fire_at`;`response_body` 模板可用 `{{schedule_subject}}`、`{{fire_at}}`
+- 新预约的 202 响应附带 `schedule.subject` 与 `schedule.fire_at`。若 `jetstream.duplicate` 为 `true`，响应确认的是原序号，省略 `schedule.fire_at`。此时自定义模板的 `{{fire_at}}` 展开为空字符串，Go SDK 的 `Schedule.FireAt` 是零值。独立配置了 `schedule.key_from` 时，改期应保留调度键并使用新的幂等键，重试同一次改期则沿用该次幂等键
 - 已有 Stream 未开启调度时发布返回 `502`,提示开启 `allow_msg_schedules`(网关不会自动修改已有 Stream)
 - **多条路由共用一个 Stream 时,每条路由的 `create_if_absent` 都要写 `allow_msg_schedules: true`**:谁先收到请求谁建流,普通路由先建出的流不带调度能力,之后调度路由会一直 `502`
 
@@ -156,6 +156,19 @@ SDK 默认对网络错误与 429/502/503/504 重试 2 次;未指定幂等键时�
 > ⚠️ **接力可能断**:刷新连续失败耗尽 MaxDeliver、或预约下一次时失败,该店铺的循环会静默停止。建议配一个周期巡检兜底,补齐"快过期却没有待触发调度"的店铺。
 
 ---
+
+### 3.5 各模式的运维约定
+
+| 模式 | 成功响应 | NATS 权限 |
+|---|---|---|
+| `request` | HTTP 状态和响应体来自消费者 Reply | 发布业务 Subject、订阅 Reply inbox |
+| `publish` | 默认 `202`，连接已 Flush，投递取决于在线订阅者 | 发布业务 Subject |
+| `jetstream_publish` | 默认 `202`，已收到 PubAck，去重受 Stream 的 duplicates 窗口约束 | 发布业务 Subject、订阅 Reply inbox。按配置增加 Stream 查询和创建权限 |
+| `jetstream_cancel_schedule` | `200`，已确认按调度 Subject 清理 | Stream 查询和 purge API、Reply inbox |
+| `subscribe` | SSE 握手完成，后续接收在线事件 | 订阅业务 Subject |
+| `jetstream_subscribe` / `jetstream_ack` | 客户端处理 SSE 事件后确认，ACK 成功返回 `204` | Stream/Consumer API、拉取和 ACK、租约 KV 及 Reply inbox，详见[可靠事件通知](user/04-actions/nats-events.md) |
+
+冷启动和故障切换时，请把初次连接耗时计入请求预算。发布去重依赖稳定的站点和路由名。升级自按路径前缀生成去重 ID 的版本、混跑新旧节点或重命名路由时，需要由业务侧处理跨版本重试的重复投递。
 
 ## 4. 消息协议
 
@@ -258,12 +271,12 @@ plugins:
 | `subject_default` | 空 | 来源取不到值时的兜底 topic;不配则返回 `400` |
 | `subject_allowlist` | 空 | 允许的 topic 列表。`["*"]` 表示放行任意合法 topic |
 | `response_body` | 空 | 异步模式响应体模板,支持 `{{request_id}}` / `{{subject}}` / `{{mode}}`;JetStream 还支持 `{{stream}}` / `{{sequence}}` / `{{duplicate}}`。不配则返回包含 PubAck 元数据的默认 JSON |
-| `timeout` / `request_timeout` | `5s` | `request` 模式等待 Reply 的上限。路由级 `timeout` 是整数秒(如 `timeout: 5`);需要亚秒精度时用 `request_timeout: 500ms`,两者都写时 `request_timeout` 优先 |
-| `publish_timeout` | `3s` | `publish` 的 Flush 上限 / `jetstream_publish` 的 PubAck 上限。**仅约束网关自身的发送,不会传给消费者** |
+| `timeout` / `request_timeout` | `5s` | `request` 模式获取连接并等待 Reply 的时间预算。路由级 `timeout` 是整数秒(如 `timeout: 5`);需要亚秒精度时用 `request_timeout: 500ms`,两者都写时 `request_timeout` 优先 |
+| `publish_timeout` | `3s` | 覆盖获取连接和 NATS 操作，包括 Flush、PubAck、取消调度、SSE 握手及 ACK。该时限只在网关使用 |
 | `message_deadline` | 空(不下发) | 异步消息的**业务有效期**。不配则不下发 `LiteGate-Deadline`,消费者不会因排队时间长而丢弃任务 |
 | `envelope_mode` | `nats_headers` | `nats_headers` / `envelope_json` |
 | `max_in_flight` | `0`(不限) | 路由级在途并发上限,超限立即 `429` |
-| `max_request_body` | `1048576`(1 MiB) | 超限返回 `413`。**必须 ≤ NATS 服务端 `max_payload`** |
+| `max_request_body` | `1048576`(1 MiB) | 超限返回 `413`。NATS `max_payload` 还需容纳消息头和封装开销，`envelope_json` 的 Base64 会增加消息大小 |
 | `response_status` | `202` | 异步模式的成功状态码,必须 200–599 且不能是 204/304 |
 | `idempotency_header` | 空(默认优先认 `Idempotency-Key` 再认 `X-Request-Id`) | 自定义提取客户端幂等键的 Header 名(如 `x-msg-id` / `X-Order-Id`)。配置后自动放行透传至 NATS Headers 并用于生成 `Nats-Msg-Id` 进行去重 |
 | `headers_whitelist` | 空 | 追加到默认白名单之上 |
@@ -348,7 +361,7 @@ action:
 | 规则 | 行为 |
 |---|---|
 | 占位符 | 必须独占一段;第一段必须是字面量(命名空间由运维决定,调用方改不了) |
-| 占位符取值 | 只允许 `[A-Za-z0-9_-]`,1–128 字符;不能含 `.`(不能多造层级)和 `*`/`>`;JSON 数字也可 |
+| 占位符取值 | 通常使用 1–128 个 `[A-Za-z0-9_-]` 字符，JSON 数字也可。对 `{auth.site}`，已符合规则的站点名原样保留，其他站点名转为单个令牌 |
 | 取不到值 / 值非法 | 返回 `400` |
 | 组合限制 | 不能与 `subject`、`subject_from` 同用;`subject_prefix`/`subject_default`/`subject_allowlist` 只属于 `subject_from` |
 | 指标标签 | 用模板本身(如 `orders.{body.tenant_id}.created`),不会因租户数膨胀 |
@@ -363,7 +376,9 @@ action:
 |---|---|
 | `path.N` | 匹配路由前缀之后的第 N 段(从 1 起)。路由 `/nats` 下 `POST /nats/orders_created` 取 `path.1` = `orders_created`。前缀只在路径段边界匹配 |
 | `auth.tenant` | 网关**已验证**的租户(需 `X-Lito-Verified: true`,客户端自带的 `X-Tenant-ID` 不认)。取不到返回 `403` |
-| `auth.site` | 请求所属站点名。取不到返回 `403` |
+| `auth.site` | 请求匹配的配置站点名。取不到返回 `403` |
+
+当站点名不符合所在字段的格式时，`subject_template`、`subject_from: auth.site` 和 `schedule.key_from: auth.site` 都使用 `~` 加站点名 UTF-8 字节的 SHA-256 小写十六进制值。各字段继续保留原本接受的值，例如 `subject_from` 会保留 `api.example.com` 的多个层级，而模板和调度键会将它编码为单段。`subject_allowlist` 匹配解析后的 Subject，预约和取消使用相同的站点键。
 
 ```yaml
 # 外部调用方只能写进自己租户的命名空间,租户由网关认证结果决定,调用方无法伪造
@@ -385,11 +400,11 @@ subject_allowlist: [order_created]
 | 等待 Reply 超时 / Publish Flush 超时 | `504` |
 | 连接不可用 / 连接配置缺失 | `503` |
 | 回复格式非法(状态码越界、`request_id` 不匹配、JSON 版本错、Base64 解码失败) | `502` |
-| 请求体超过 `max_request_body` | `413` |
+| 请求体超过 `max_request_body` 或封装后的消息超过 NATS `max_payload` | `413` |
 | 在途并发超过 `max_in_flight` | `429` |
 | 客户端主动断开 | 终止等待,不写响应 |
 
-所有错误均以 `*action.ActionError` 返回给网关 Executor 统一渲染,插件**不直接写错误响应**,因此可被路由的 `on_error` 降级策略接管。
+流式响应提交前，插件把 HTTP 错误交给网关 Executor 统一渲染，路由的 `on_error` 可以接管。
 
 ---
 
@@ -484,9 +499,9 @@ COMMIT;
 
 | 限制 | 影响 | 影响程度 |
 |---|---|---|
-| Header 大小不受约束 | `max_request_body` 只约束 body。超长 query string 叠加接近上限的 body,可能让 NATS 消息总大小超过服务端 `max_payload`,publish 报错后被映射成 `502`,错误信息难以定位 | 中 |
-| Pending Buffer 未监测 | `publish` 模式仅靠 `FlushTimeout` 间接兜底,未按设计文档读取客户端缓冲水位做 fail-closed | 中 |
-| `counters` 不清理 | `max_in_flight` 计数器 map 以 `connection:subject` 为键,路由删除后条目泄漏(量级小) | 低 |
+| 封装增加消息大小 | `max_request_body` 只约束 HTTP 请求体。消息头和 JSON/Base64 封装可能让 NATS 消息总大小超过服务端 `max_payload`，此时返回 `413` | 中 |
+| 发布并发受连接池限制 | `publish` 每个逻辑连接最多使用 8 条独占发布连接。等待空闲连接也占用 `publish_timeout` | 中 |
+| `counters` 不清理 | `max_in_flight` 计数器按站点、路由名及发布配置分组，路由删除后条目仍保留 | 低 |
 | `os.ExpandEnv` 副作用 | 含 `$` 字面量的密码会被误展开成空串 | 低 |
 
 ---
@@ -504,15 +519,17 @@ COMMIT;
 | `litegate_nats_connection_status` | connection(1 = 可用) |
 | `litegate_nats_reconnects_total` | connection |
 
-**`status` 与 `result` 都记录**,因为它们回答不同的问题:status 是调用方看到的,result 是原因。同样是 `503`:
+`status` 记录 HTTP 状态码，`result` 记录原因。常见组合如下。
 
 ```
 result="no_responders"   ← 没有消费者订阅该 subject
 result="unavailable"     ← NATS 连接断开或配置缺失
-result="rejected"        ← max_in_flight 耗尽(背压)
+result="rejected"        ← max_in_flight 耗尽，HTTP 429
 ```
 
-三者的修复动作完全不同,只有 status 时全是一片 503。完整取值:`ok` / `no_responders` / `timeout` / `rejected` / `unavailable` / `bad_reply` / `too_large` / `forbidden` / `bad_request` / `canceled` / `error`。
+常见结果包括 `ok` / `no_responders` / `timeout` / `rejected` / `unavailable` / `bad_reply` / `too_large` / `forbidden` / `bad_request` / `canceled` / `error`。
+
+`bad_reply` 表示应答消息格式错误。其他未单独分类的 `502`，例如 Stream 缺失或发布权限拒绝，使用 `error`。可靠投递的 `jetstream_ack` 也记录请求数、耗时和在途请求。
 
 **标签基数**:全部由配置约束。**动态 subject 路由上报固定的 `<prefix>.<dynamic>` 桶** —— 若用解析后的实际 subject,调用方就能通过传不同 topic 创建时间序列。需要按具体 topic 排查时看访问日志。
 
@@ -524,5 +541,5 @@ result="rejected"        ← max_in_flight 耗尽(背压)
 - 注册方式:`cmd/litegate/plugins.go` 默认注册，标准发行版直接携带 NATS Action，无需 `-tags nats`
 - 自检:`litegate plugins list` 会列出 `action nats`,可确认二进制是否带了该插件
 - 连接策略:**懒连接** —— 编译但未配置 NATS 路由时不会主动连接
-- 热更新:make-before-break(锁外拨号,新连接建立成功才切换,失败保留旧连接),引用计数优雅 drain,在途请求不会被中断
+- 连接热更新采用 make-before-break，新连接建立成功后才切换。Action 退役时主动结束该代 SSE，普通在途请求可继续使用旧连接，退出后再清理连接池
 - 构建与测试:`go build ./cmd/litegate` 与 `go test ./internal/plugins/nats/...` 均通过

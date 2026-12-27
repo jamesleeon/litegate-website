@@ -566,7 +566,7 @@ func TestGreetingAction(t *testing.T) {
 }
 ```
 
-更多经过实战验证的各类型完整测试范例，可参考 LiteGate 源码目录中的 [`examples/plugins`](../../../../examples/plugins)。
+更多经过实战验证的各类型完整测试范例，可参考 LiteGate 源码目录中的 `examples/plugins` (`examples/plugins`)。
 
 ## 相关文档
 
@@ -574,3 +574,5 @@ func TestGreetingAction(t *testing.T) {
 - [DNS Provider 插件开发指南](../../dns-provider-plugin-guide.md)
 - [IDS Provider 开发与上线](../../ids-provider-plugin-guide.md)
 - [Ingress 入口插件](../../ingress-plugin-guide.md)
+
+如需让 LiteGate 从自定义网络获取监听器，请参阅 [监听器提供者插件](listener-provider.md)。

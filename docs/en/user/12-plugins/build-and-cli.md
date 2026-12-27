@@ -63,7 +63,7 @@ litegate build \
 | `--litegate-version <v>` | Select and lock the LiteGate core module version. | `--litegate-version v0.4.2` |
 | `-o, --output <path>` | Output binary path; default `./litegate` (`litegate.exe` on Windows). | `-o /usr/local/bin/litegate` |
 | `--keep-workdir` | Keep the generated temporary module for dependency diagnostics. | `--keep-workdir` |
-| `--tags <tags>` | Go build tags. | `--tags wasmids` |
+| `--tags <tags>` | Go build tags. | `--tags nonats` |
 | `--race` | Enable Go's race detector. | `--race` |
 | `--debug` | Disable compiler optimizations and inlining for debuggers. | `--debug` |
 | `--no-trimpath` | Keep local filesystem paths in the binary (stripped by default). | `--no-trimpath` |
@@ -193,6 +193,20 @@ litegate plugins doctor
 - **Configuration example safety**: each plugin's `ConfigExample` is valid, with no unescaped characters or oversized data.
 
 ---
+
+### 4. JavaScript plugins: `list-js` and `add`
+
+JavaScript plugins need no build: a file in `plugins/<capability>` is enough. These two commands only help:
+
+```bash
+# List the scripts in every capability directory: version, sha256, validation, whether running
+litegate plugins list-js            # --json for JSON; --dir or --config to choose the plugin root
+
+# Validate, copy atomically into plugins/dns and print the sha256 to pin in the binding
+litegate plugins add --capability dns-01 ./mydns.js
+```
+
+`add` refuses to overwrite a script of the same name unless `--force` is given. `list-js` exits non-zero when any script fails validation, so it fits CI and deployment scripts.
 
 ## Viewing plugins in the Dashboard
 

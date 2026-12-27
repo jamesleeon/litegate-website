@@ -57,9 +57,13 @@ GET  http://example.com/orders              => 8080 /orders
 |---|---|---|
 | `path` | 单个字符串：精确匹配；列表：任一命中即可，支持 `*` 通配 | `/login`、`[/a, "/b/*"]` |
 | `prefix` | 前缀匹配，按路径段 | `/api` |
+| `ext` | URL 路径最后一个扩展名，不区分大小写 | `[js, css, .png]` |
+| `client_ip` | 客户端 IP/CIDR，按可信代理规则解析 | `[10.0.0.0/8, 127.0.0.1]` |
+| `remote_ip` | 连接对端的 IP 或 CIDR，启用 PROXY protocol 时使用其提供的地址 | `192.0.2.0/24` |
+| `protocol` | LiteGate 实际收到的连接协议 | `[h2, h3]` |
 | `method` | 单个或列表 | `POST`、`[PUT, DELETE]` |
 | `header` | 请求头等于指定值 | `{X-Canary: "1"}` |
-| `query` | 查询参数等于指定值 | `{debug: "1"}` |
+| `query` | 查询参数匹配指定值（支持 `*` 通配，前导 `~` 忽略大小写） | `{debug: "1"}`、`{state: "~new_*"}` |
 | `rule` | 规则表达式，兜底复杂情况 | `` PathRegexp(`(?i)^/admin`) `` |
 
 **不同字段之间是「并且」，`path` 列表内部是「或者」。** 下面的 `api-write` 表示「`/api` 下的、`POST`/`PUT`/`DELETE` 请求」，`canary` 表示「带 `X-Canary: 1` 头的请求」：
@@ -123,9 +127,9 @@ GET http://example.com/index.php       => 8080 /index.php
 | 顺序 | 路由类型 | 例子 |
 |---|---|---|
 | 1 | 显式 `priority` 更高的路由 | `priority: 100` |
-| 2 | 精确路径 | `path: /login`、`path: [/login]` |
+| 2 | 精确路径（同路径同优先级下，带附加条件的先于无条件兜底） | `=/login`、`path: /login`、`path: [/login]` |
 | 3 | 没有 `path` / `prefix` 的条件路由 | `@blocked`（通配 path）、`@post`、`@canary` |
-| 4 | 前缀路由，长的优先 | `/api/v2` 先于 `/api` |
+| 4 | 前缀路由，长的优先（同前缀同优先级下，带附加条件的先于无条件兜底） | `/api/v2` 先于 `/api` |
 | 5 | 站点级动作（兜底） | 顶层的 `proxy`、`spa` |
 
 所以拦截规则不会被 `/api` 这样的前缀路由「抢走」：
@@ -283,7 +287,7 @@ matchers:
 routes:
   - match: "@post"
     proxy: localhost:8081
-  - match: {method: post}      # 展开后和 @post 相同（方法不区分大小写）
+  - match: {method: POST}      # 展开后和 @post 的方法相同
     proxy: localhost:8082
 proxy: localhost:8080
 ```
@@ -291,3 +295,52 @@ proxy: localhost:8080
 两条路由条件完全相同时，后一条永远不会被命中，所以直接报错。要复用同一个命名条件，用列表给每条路由追加不同的条件（见 [第 4 节](#4-在命名条件上追加条件)）。
 
 完整字段说明见 [站点配置参考](../03-configuration/site-config.md#命名请求条件matchers)。
+
+## 按扩展名匹配
+
+`match.ext` 接受一个扩展名或非空列表，如 `js` 或 `[js, css, .png]`。条目之间为 OR，与其他条件为 AND，支持命名 matcher 和路径键上的附加条件。匹配解码后 URL 路径的最后一个扩展名，忽略大小写和可选的前导点，不检查查询参数、磁盘文件或响应类型。`/app.js/` 不命中；复合后缀 `tar.gz` 使用现有 `path` 通配符或 `rule`。
+
+<!-- case: extension-cache -->
+```yaml
+site: static.example.com
+routes:
+  - match: {ext: [js, css, png]}
+    response_headers: {Cache-Control: 'public, max-age=3600'}
+    file_server: ./public
+serve: ./public
+```
+
+扩展名不能包含路径、通配符或正则。它只是路由条件，缓存策略仍需结合资源版本和实际处理动作。复杂路径继续用 `PathRegexp`；路径替换捕获组继续用 `rewrite.path.pattern/target` 的 `$1`，路由匹配捕获组不会自动传给动作。
+
+## 客户端 IP 条件
+
+`match.client_ip` 接受一个 IPv4/IPv6 地址、CIDR，或非空列表。列表内 OR，与其他条件 AND，支持命名 matcher 与路径键上的附加条件。非法地址和空列表在加载时拒绝；网段会规范化、排序并去重。
+
+<!-- case: client-ip-office -->
+```yaml
+site: example.com
+matchers:
+  office: {client_ip: [10.0.0.0/8, '2001:db8::/32']}
+routes:
+  - match: ['@office', {prefix: /api}]
+    proxy: localhost:8081
+proxy: localhost:8080
+```
+
+语义与 `ClientIP()` 相同：使用网关入口按可信代理规则解析的客户端地址；无入口信息时使用连接对端地址，不直接读取或信任客户端提供的 X-Forwarded-For。这不是连接对端专用的 `remote_ip` 别名。MCP `lookup_route` 模拟时可传 `client_ip`。
+
+IP 条件不匹配时仍可能落入其他路由。只允许某网段访问时，需配置明确的拒绝兜底或现有访问控制。
+
+## 匹配连接属性
+
+`remote_ip` 和 `protocol` 均接受单值或非空列表，列表内按 OR 匹配。在规则表达式中，可以使用 `RemoteIP("192.0.2.0/24")` 和 `Protocol("h2", "h3")`。
+
+`http` 匹配明文请求，`https` 匹配 TLS 请求。`h1` 匹配 HTTP/1.x，`h2` 匹配 TLS 上的 HTTP/2，`h2c` 匹配明文 HTTP/2，`h3` 匹配 HTTP/3。
+
+LiteGate 根据网关实际收到的连接判断协议。负载均衡器终止 TLS 后，如果向 LiteGate 转发明文请求，该请求将匹配 `http`。要匹配可信代理规则解析出的客户端地址，请使用 `client_ip`。在 Dashboard 和 MCP 的路由预演中，可以分别指定 `remote_ip`、`client_ip` 和 `protocol`。
+
+## 结构化否定与原生 gRPC
+
+使用 `not: "@name"` 或 `not: {method: POST}` 对一组匹配条件取反。同级条件仍按 AND 组合。例如，`match: {protocol: grpc, not: "@internal"}` 匹配未命中 `internal` 条件的原生 gRPC 请求。GeoIP 结果未知时，取反后仍为未知。
+
+`grpc` 匹配 HTTP/2 或更高版本上的 POST 请求，且请求的 `Content-Type` 必须是 `application/grpc` 或 `application/grpc+proto` 等原生子类型。gRPC-Web 使用独立的媒体类型。路由预演时请选择 `grpc` 和 `POST`。

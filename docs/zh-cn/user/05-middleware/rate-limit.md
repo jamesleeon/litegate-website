@@ -28,21 +28,79 @@ site: api.example.com
   rate_limit: {rate: 60, key: ip, algorithm: sliding_window, window: 1m}
 ```
 
-`rate_limit: 100` 按站点和路由共享 100 QPS，等价于 `{rate: 100, key: route}`。`key: ip` 为每个客户端 IP 分配独立额度。普通配置只支持 `route` 和 `ip`，不支持请求头、API Key 或租户表达式。
+`rate_limit: 100` 按站点和路由共享 100 QPS，等价于 `{rate: 100, key: route}`。`key: ip` 为每个客户端 IP 分配独立额度；也支持按请求头、Cookie、Query 参数或已验签 JWT Claim 维度限流（如 `header:X-Tenant-Id`、`cookie:sid`、`query:app_id`、`jwt:sub`）。
 
-IP 使用网关解析的客户端地址；转发头只在全局 `trusted_proxies` 的信任范围内生效。按 IP 的本机缓存最多保留 100000 个客户端桶；容量耗尽后，新客户端共享该路由的备用桶，已有客户端继续使用自己的桶。
+IP 使用网关解析的客户端地址；转发头只在全局 `trusted_proxies` 的信任范围内生效。按客户端 IP 的桶池（全局上限 100000，单路由上限 50000）与按提取器（`header:`/`cookie:`/`query:`/`jwt:`）的桶池（全局上限 100000，单路由上限 10000）相互独立——单条路由刷桶既不会打满全局提取器池，也不会影响任何站点的 `key: ip` 限流；但所有提取器路由仍共享这 100000 的全局提取器上限（例如多条提取器路由同时被打满时会触达全局上限）。所有原始键值先做 SHA-256 摘要，不进入日志或 Redis 键名；容量耗尽后，新请求回落共享该路由的备用桶，已有客户端继续使用自己的桶。
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `rate_limit` | `0`，关闭 | 数字限额，或 `{rate: 正数, key: route/ip, algorithm: ..., window: ...}` |
-| `rate_limit_key` | `route` | 独立字段写法，与映射中的 `key` 二选一（`route` 或 `ip`） |
+| `rate_limit` | `0`，关闭 | 数字限额，或 `{rate: 正数, key: ..., algorithm: ..., window: ...}` |
+| `rate_limit_key` | `route` | 限流维度：`route`、`ip`、`header:<name>`、`cookie:<name>`、`query:<name>` 或 `jwt:<claim>` |
+| `rate_limit_on_missing` | `ip` | 仅适用于维度提取器（`header:`/`cookie:`/`query:`/`jwt:`）；缺失时的处理：`ip`（回退客户端 IP）、`route`（回退共享路由桶）或 `reject`（默认返回 `400 Bad Request`，`jwt:` 返回 `401 Unauthorized`，均不带 `Retry-After`；可通过 `reject_status`/`reject_body` 覆盖） |
+| `rate_limit_dry_run` | `false` | 影子演练模式：照常扣减配额并记录 `litegate_rate_limit_dry_run_requests_total` 与配额头，但不实际拒绝请求 |
+| `rate_limit_exempt_ips` | 空 | 跳过限流的客户端 IP 或 CIDR 白名单列表 |
 | `rate_limit_algorithm` | `token_bucket` | 限流算法：`token_bucket`、`sliding_window`、`sliding_window_log` 或 `fixed_window` |
 | `rate_limit_window` | `1s` | 窗口长度（如 `500ms`、`1s`、`10s`、`1m`，必须为整数毫秒，最小 1ms）。全算法支持，定义配额或填充周期 |
-| `rate_limit_policy` | `static` | `static` 或 `adaptive`（自适应调节仅支持 `token_bucket` 且仅支持默认 1s 窗口） |
+| `rate_limit_policy` | `static` | `static` 或 `adaptive`（自适应调节仅支持 `token_bucket`、`key: route` 且仅支持默认 1s 窗口） |
+| `rate_limit_burst`、`rate_limit_headers`、`rate_limit_reject_*` | | 见[突发容量、拒绝响应与配额响应头](#突发容量拒绝响应与配额响应头) |
 
-在令牌桶算法下，无论配置大于、等于还是小于 1 秒的 `window`（如 `{rate: 10, window: 500ms}` 或 `{rate: 100, window: 1m}`），令牌桶容量自动设定为 `ceil(rate)`，并以 `rate / window.Seconds()` 匀速补充令牌（例如 500ms 补满 10 个即 20 QPS；1 分钟补满 100 个即 1.67 QPS），既允许客户在窗口初期瞬时打满突发，又严格控制长期流入速率。未指定 `window` 时默认为 1 秒 QPS 模式（支持小数 QPS，例如 `0.5` 表示平均每两秒一个请求，突发容量为 QPS 向上取整）。滑动窗口与固定窗口在配置 `window` 后以窗口周期为准。额度不足立即返回 **429 Too Many Requests**。
+```yaml
+site: api.example.com
+middlewares:
+  pre-auth-ip:
+    type: ratelimit
+    config: {qps: "50", key: ip}
+/tenant:
+  proxy: localhost:8080
+  rate_limit:
+    rate: 50
+    key: header:X-Tenant-Id
+    on_missing: reject
+    dry_run: true
+    exempt_ips: [10.0.0.0/8, 192.168.1.10]
+/me:
+  use: pre-auth-ip
+  proxy: localhost:8080
+  auth:
+    type: jwt
+    secret: "${JWT_SECRET}"
+    subject_claim: sub
+  rate_limit: {rate: 20, key: jwt:sub, on_missing: reject}
+```
+
+`jwt:<claim>` 必须配合网关内置 JWT 认证（`auth.type: jwt` 或 `jwt_auth` 中间件）使用，且不支持 `webdav` 路由（WebDAV 认证在 action 内部执行）。当 `key` 使用 `jwt:<claim>` 或受网关保护的身份投影头（`X-Auth-*`、`X-Lito-*`、`X-Claim-*`、`X-Tenant-Id` 等）时，网关会自动将该限流器调度到认证阶段之后（`post_auth`）执行，确保只读取网关验签后的可信身份；但这也意味着无效或伪造 Token 会在认证阶段先被拦截，不会触发 `post_auth` 限流。建议在这类路由上同时挂载一个认证前执行的命名 `ratelimit` middleware（如上例的 `pre-auth-ip`，`key: ip`）以防止恶意 Token 洪泛消耗验签和 JWKS 查询资源。
+
+在令牌桶算法下，无论配置大于、等于还是小于 1 秒的 `window`（如 `{rate: 10, window: 500ms}` 或 `{rate: 100, window: 1m}`），令牌桶容量默认为 `ceil(rate)`（可用 `burst` 覆盖），并以 `rate / window.Seconds()` 匀速补充令牌（例如 500ms 补满 10 个即 20 QPS；1 分钟补满 100 个即 1.67 QPS），既允许客户在窗口初期瞬时打满突发，又严格控制长期流入速率。未指定 `window` 时默认为 1 秒 QPS 模式（支持小数 QPS，例如 `0.5` 表示平均每两秒一个请求，突发容量默认为 QPS 向上取整）。滑动窗口与固定窗口在配置 `window` 后以窗口周期为准。额度不足默认立即返回 **429 Too Many Requests** 并带 `Retry-After`。
 
 按 IP 限流复用入口解析的客户端地址，不直接读取请求头。只有直连地址属于 `real_ip.trusted_proxies`（或受文件权限保护的 Unix 入口）才解析 XFF；多条同名头作为完整链从右向左解析，使用第一个非受信 IP，并统一 IPv4/IPv6 表示。遇到边界上的非法或空地址时回退到直连地址。前置代理必须覆盖客户端提交的 XFF，或在完整链右侧追加它实际观察到的客户端 IP；若代理原样透传客户端自报地址，网关无法鉴别。不要把公网客户端所在网段或 `0.0.0.0/0`、`::/0` 配置为受信代理。
+
+## 突发容量、拒绝响应与配额响应头
+
+```yaml
+site: api.example.com
+/api:
+  proxy: localhost:8080
+  rate_limit:
+    rate: 10
+    key: ip
+    burst: 50
+    headers: standard
+    reject_status: 429
+    reject_body: '{"error":"rate_limited"}'
+    reject_content_type: application/json
+```
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `rate_limit_burst`（`burst`） | `ceil(rate)` | 令牌桶容量。仅适用于 `token_bucket` 且策略为 `static`；最大 1000000 |
+| `rate_limit_headers`（`headers`） | `off` | `off`、`standard`（`RateLimit-Limit/Remaining/Reset`，窗口类算法且窗口为整秒时另带 `RateLimit-Policy`）、`legacy`（`X-RateLimit-*`）或 `all` |
+| `rate_limit_reject_status`（`reject_status`） | `429` | 拒绝状态码，任意 4xx 或 5xx（例如过载卸载时用 `503`） |
+| `rate_limit_reject_body`（`reject_body`） | `Too Many Requests` | 拒绝响应体，最大 64KiB |
+| `rate_limit_reject_content_type`（`reject_content_type`） | `text/plain; charset=utf-8` | 拒绝响应的 `Content-Type` |
+
+`burst` 让突发容量与补充速率解耦：`{rate: 1000, window: 1h}` 默认允许客户端瞬间用完一小时的额度，而 `{rate: 1000, window: 1h, burst: 20}` 保持每小时平均值不变，同时把任意突发限制在 20 个以内。
+
+每次拒绝都带 `Retry-After`（整秒，向上取整，至少 1）：令牌桶为补回一个令牌的时间，固定窗口为当前窗口剩余时间，滑动窗口为上一窗口加权衰减到可放行的时间，精确滑动日志为阻塞条目过期的时间。开启 `headers` 后，该路由的每个响应都带配额头，在请求转发到上游之前写入。令牌桶的 `Limit` 是桶容量，其他算法是每窗口限额；`Reset` 是距离额度完全恢复的秒数（`X-RateLimit-Reset` 同样是相对秒数，而非时间戳）。一个请求同时受多个限流器约束（路由限流加命名 middleware）时，只报告最严格的那个。代理响应中网关已写入的配额头优先，上游响应返回的同名头会被忽略（若开启了代理缓存且由缓存回源填充，也可能出现同名头）。Redis 模式下配额状态与放行判定来自同一次 Lua 调用，不增加额外往返；降级到本地时报告本地限流器的状态。
 
 ## 限流算法与选型指南
 
@@ -85,7 +143,7 @@ middlewares:
   proxy: localhost:8080
 ```
 
-同一站点引用 `total-budget` 的路由共同使用 50 QPS；`/api` 额外受到自己的 10 QPS 限制。命名 middleware 与路由额度使用独立桶，即使名称相同也不会混用。`config.key: ip` 可改为按客户端 IP 共享。命名 middleware 支持 `qps`、`key`、`algorithm` 和 `window`。
+同一站点引用 `total-budget` 的路由共同使用 50 QPS；`/api` 额外受到自己的 10 QPS 限制。命名 middleware 与路由额度使用独立桶，即使名称相同也不会混用。`config.key` 支持 `route`、`ip`、`header:<name>`、`cookie:<name>`、`query:<name>` 与 `jwt:<claim>`。命名 middleware 支持 `qps`、`key`、`algorithm`、`window`、`policy`、`burst`、`headers`、`reject_status`、`reject_body`、`reject_content_type`、`on_missing`、`dry_run` 和 `exempt_ips`（多个 IP/CIDR 用逗号分隔）。
 
 一条请求只执行匹配到的路由；在 catch-all 路由上配置限流，不会自动保护其他具体路由。全站总额度应通过同一个命名 middleware 应用到需要保护的所有路由。不要在同一路由重复引用同一个 middleware。
 
@@ -223,3 +281,16 @@ bandwidth:
 限速状态在路由重建后复用。空闲客户键五分钟后回收，当前进程最多保留 10,000 个客户键和 4,096 个配置层；达到容量上限返回 503 和 `Retry-After: 60`，避免无界增长。
 
 升级后默认的 64MiB 请求体上限会影响未设置上限的大上传接口，请为这些路由显式配置合适的大小。
+
+## 按 Key 限制在途请求
+
+`limit_conn` 统计尚未返回的 HTTP 处理器，覆盖响应流传输和同一 HTTP/2 连接上的并发请求。它与 QPS 限制、全局 TCP `max_conns_per_ip` 分别生效。V2 还支持映射简写：
+
+```yaml
+site: api.example.test
+/reports:
+  proxy: http://127.0.0.1:8080
+  limit_conn: {limit: 20, key: ip}
+```
+
+Key 支持 `global`（默认，整条路由共享）、`ip`（经过可信代理解析的客户 IP）、`host` 和 `header.X-Tenant`。缺失请求头的请求归入同一个空值分组；按租户限制时应使用网关验证过的身份头。超限返回 **503** 和 `Retry-After: 5`。请求完成、取消后处理器返回，以及 panic 都会释放名额。配置共享 Redis 时沿用可续期租约进行分布式计数，否则在本实例计数。命名中间件使用 `type: limit_conn` 和 `config: {limit: 20, key: ip}`；引用同一命名定义的路由共享其额度。

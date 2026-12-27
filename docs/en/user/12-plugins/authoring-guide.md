@@ -6,11 +6,11 @@ Structured Config.Decode uses json tags and rejects unknown fields; plugin.Durat
 
 Use Dependencies for logging, discovery and configuration. Instances can be called concurrently; avoid shared mutable request data. Release resources through the extension's optional lifecycle contracts such as Start/Close, honor context cancellation and distinguish business denial from system failure.
 
-Start from examples/plugin-template and examples/plugins. Validate registration, custom builds, configuration and real requests. Ingress, Discovery, IDS and DNS have specialized contracts. WASM is an experimental IDS option only.
+Start from examples/plugin-template and examples/plugins. Validate registration, custom builds, configuration and real requests. Ingress, Discovery, IDS and DNS have specialized contracts.
 
 ## Related documentation and code
 
 - [Public SDK](../../../../pkg/plugin)
-- [Plugin template](../../../../examples/plugin-template/README.md)
-- [Plugin examples](../../../../examples/plugins/README.md)
+- Plugin template (`examples/plugin-template/README.md`)
+- Plugin examples (`examples/plugins/README.md`)
 - [Discovery implementation and build walkthrough: Nomad](../../discovery-provider-plugin-guide.md)

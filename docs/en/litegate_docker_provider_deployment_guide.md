@@ -80,6 +80,22 @@ LiteGate utilizes non-intrusive **Docker container labels** to dynamically compi
 > [!TIP]
 > **Instance identity**: keep `version`, `sid`, `zone`, and similar fields as Endpoint Metadata. Match them with Service `discovery.selector.*` or a selector returned by IDS.
 
+### Automatic HTTPS Certificates
+
+LiteGate manages ACME certificates centrally on the gateway while containers only declare their domains—**no `certresolver` label is needed**:
+
+1. **Gateway `config.yaml`**: set `auto_cert.enabled: true`, `auto_cert.email`, and bind `http.https_port: 443` (`websecure`) to **port `443` inside the container** (for example `-p 443:443` or `host` networking). Note: `PublicHTTPSReady` checks whether the gateway process itself bound port `443`—a common `-p 443:8443` mapping with `https_port: 8443` will **never** trigger automatic site certificate issuance (non-443 listeners must configure `auto_cert.domains` or `auto_cert.dns_providers` explicitly).
+2. **Zero-boilerplate auto-TLS (HTTP + HTTPS)**: declare a public hostname; both shortcut tags and default named routers attach to `web` and `websecure` and automatically trigger ACME issuance:
+   ```yaml
+   labels:
+     - "litegate.enable=true"
+     - "litegate.http.host=api.example.com"
+     - "litegate.http.port=8080"
+   ```
+3. **HTTPS-only router**: set `litegate.http.routers.app.tls.enabled=true` (omitting `entrypoints` automatically defaults to `websecure`).
+4. **HTTP-only (no certificate)**: explicitly set `litegate.http.routers.app.entrypoints=web`.
+5. **Wildcard (`*.example.com`) & Swarm replicas**: configure DNS-01 under `auto_cert.dns_providers` on the gateway and stamp subdomains on containers to reuse the wildcard certificate. In Swarm mode, place labels under `deploy.labels` and enable `roles.cert_storage: true` on Consul/Litemesh.
+
 ---
 
 ## Recommended Deployment Topologies

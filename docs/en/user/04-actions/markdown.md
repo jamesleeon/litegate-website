@@ -25,6 +25,10 @@ When a client requests `https://docs.example.com/README`, the gateway reads the 
 
 ### Mermaid Visualization Support
 LiteGate natively processes Mermaid diagram scopes. You can embed flowcharts, sequence diagrams, and Gantt charts directly in your markdown documents.
+
+Diagrams are rendered by [Pele](https://github.com/obsidianmd/pele) (Mermaid 12.1 syntax), which is embedded in the LiteGate binary. Only pages that contain a `mermaid` block load it, from the reserved path `/_litegate/assets/pele-<version>.js`, so diagrams work on isolated networks. Colors follow the page's light/dark theme.
+
+**Error handling and sandboxing**: when Pele cannot render a diagram (an unsupported diagram type, a parse failure, or a diagram over the source/output size limits), the source stays visible with Pele's error location below it without loading external Mermaid.js. For documents uploaded through WebDAV (untrusted content), links and external images inside diagrams are disabled.
 - **Example**:
   ```mermaid
   graph LR

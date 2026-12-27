@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IDS architecture and fit · LiteGate</title>
+<meta name="description" content="For SaaS architects: decide whether LiteGate IDS fits your multi-tenant design, learn how it works, who is responsible for what, how it fails and which deployment models it supports, and run a complete tenant routing example.">
+<link rel="alternate" hreflang="zh-CN" href="../ids.html">
+<link rel="alternate" hreflang="en" href="ids.html">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../ids.css">
+<script>document.documentElement.classList.add("js")</script>
+<script src="../main.js" defer></script>
+<script src="../ids.js" defer></script>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><span class="brand-mark">L</span>LiteGate</a>
+    <button class="nav-toggle" type="button" aria-label="Menu" aria-expanded="false">☰</button>
+    <nav class="nav-links" aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="guide.html">Guide</a>
+      <a href="features.html">Features</a>
+      <a href="ecosystem.html">Ecosystem</a>
+      <a href="../docs/en/">Docs</a>
+      <a href="../ids.html" data-lang-switch="zh">中文</a>
+      <a class="btn-sm" href="https://github.com/jamesleeon/LiteGate">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section class="page-hero">
+  <div class="wrap">
+    <p class="kicker">Architecture and fit · Multi-tenant SaaS</p>
+    <h1>One address, <em>and every tenant reaches the right cluster</em></h1>
+    <p class="lead">IDS (Identity &amp; Decision Service) lets a small piece of your own code answer three questions: whose request is this, may it proceed, and which instances may serve it? The gateway then enforces the answer. It is not intrusion detection. This page helps you decide whether IDS fits your SaaS, and what to do if it does.</p>
+  </div>
+</section>
+
+<div class="wrap guide-layout">
+
+<nav class="guide-toc" aria-label="On this page">
+  <p>On this page</p>
+  <ol>
+    <li><a href="#fit">Does it fit?</a></li>
+    <li><a href="#principle">How it works</a></li>
+    <li><a href="#architecture">Architecture</a></li>
+    <li><a href="#models">Deployment models</a></li>
+    <li><a href="#scenarios">Scenarios</a></li>
+    <li><a href="#failure">When things fail</a></li>
+    <li><a href="#lifecycle">Isolation and reloads</a></li>
+    <li><a href="#sample">Run the example</a></li>
+    <li><a href="#rollout">Rollout steps</a></li>
+    <li><a href="#tradeoffs">Trade-offs and limits</a></li>
+  </ol>
+</nav>
+
+<div class="guide-body">
+
+<section class="guide-section" id="fit">
+  <h2>Does it fit?</h2>
+  <p>Answer four questions to get a recommendation.</p>
+
+  <form class="fit-check" data-fit-check>
+    <fieldset><legend>When a request reaches the gateway, can a token, signature or session tell you which tenant it belongs to?</legend>
+      <label><input type="radio" name="identity" value="yes">Yes</label><label><input type="radio" name="identity" value="no">No</label></fieldset>
+    <fieldset><legend>Do tenants need different clusters, versions or limits?</legend>
+      <label><input type="radio" name="differs" value="yes">Yes</label><label><input type="radio" name="differs" value="no">No</label></fieldset>
+    <fieldset><legend>Do those clusters run the same service?</legend>
+      <label><input type="radio" name="same" value="yes">Yes</label><label><input type="radio" name="same" value="no">No</label></fieldset>
+    <fieldset><legend>Does finding a tenant's cluster require a lookup in Redis, a database or a tenant platform?</legend>
+      <label><input type="radio" name="lookup" value="yes">Yes</label><label><input type="radio" name="lookup" value="no">No</label></fieldset>
+    <p class="fit-result" aria-live="polite"><strong></strong><span></span></p>
+    <script type="application/json" data-outcomes>{
+      "pending": ["No recommendation yet", "Answer all four questions to see one."],
+      "identity": ["Solve identity first", "IDS decides from a trusted identity. Give requests a verifiable token, signature or session before you design routing."],
+      "builtin": ["You don't need IDS", "If you only need to verify sign-in, the built-in JWT, OIDC or API key authentication is enough and takes less configuration."],
+      "routes": ["Use routes, not IDS", "IDS only picks instances inside the service the route selected. It cannot switch services. Write separate routes by domain, path or header."],
+      "js": ["Use JavaScript", "Save the script in plugins/ids and set ids.options.script on the route to its filename. Try the example below with a JavaScript-enabled LiteGate build."],
+      "go": ["It fits: use a Go plugin", "JavaScript scripts cannot access the network, so external lookups need a Go plugin compiled into the gateway. You can still prove the routing with the example on this page first."]
+    }</script>
+  </form>
+
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>Your situation</th><th>Recommendation</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Large customers get their own cluster, others share</td><td><span class="verdict yes">Good fit</span></td><td>The core use case: the domain and API stay the same, and each tenant is held to its cluster</td></tr>
+      <tr><td>Some tenants try a new version first</td><td><span class="verdict yes">Good fit</span></td><td>The version is a preference; without it, requests stay in the same cluster</td></tr>
+      <tr><td>Rate limits depend on the tenant's plan</td><td><span class="verdict yes">Good fit</span></td><td>The plugin sets a limit per tenant, counted separately for each route</td></tr>
+      <tr><td>All tenants share one deployment and only need sign-in</td><td><span class="verdict no">Not needed</span></td><td>Built-in authentication is enough</td></tr>
+      <tr><td>A few tenants, each with its own domain</td><td><span class="verdict no">Usually not needed</span></td><td>One fixed route per domain is simpler</td></tr>
+      <tr><td>Tenants must reach different services</td><td><span class="verdict no">Not a fit</span></td><td>IDS cannot change the service the route selected</td></tr>
+      <tr><td>You want the gateway to guarantee database isolation</td><td><span class="verdict no">Not enough</span></td><td>The gateway only passes on the tenant's identity; the application isolates the data</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="guide-section" id="principle">
+  <h2>How it works</h2>
+  <p>The plugin only <strong>decides</strong>. The gateway <strong>enforces</strong>. A plugin does not forward traffic or return a backend address; it returns a decision with a fixed structure. That lets the gateway check it, record it, and refuse the request when the cluster does not exist instead of picking any available machine.</p>
+
+  <h3>Pick a request and follow it</h3>
+  <div class="sim" data-sim data-skipped="Not run">
+    <div class="sim-controls" role="group" aria-label="Choose a request">
+      <button class="tab" type="button" data-case="acme" aria-pressed="true">acme · own cluster</button>
+      <button class="tab" type="button" data-case="beta" aria-pressed="false">beta · shared cluster</button>
+      <button class="tab" type="button" data-case="delta" aria-pressed="false">delta · preferred version missing</button>
+      <button class="tab" type="button" data-case="orphan" aria-pressed="false">orphan · cluster not deployed</button>
+      <button class="tab" type="button" data-case="gamma" aria-pressed="false">gamma · over its limit</button>
+      <button class="tab" type="button" data-case="forged" aria-pressed="false">beta posing as acme</button>
+      <button class="tab" type="button" data-case="unknown" aria-pressed="false">Unknown tenant</button>
+    </div>
+    <ol class="sim-steps" aria-live="polite">
+      <li><b>Authentication</b><span>Valid token, tenant is acme</span></li>
+      <li><b>IDS plugin</b><span>Forward: must be in cluster=acme, prefer version=v2</span></li>
+      <li><b>Tenant limit</b><span>No limit set</span></li>
+      <li><b>Instances</b><span>2 instances in the cluster, 1 of them v2</span></li>
+      <li><b>Result</b><span>200, served by acme-v2</span></li>
+    </ol>
+    <div class="pool" aria-label="Instances of the orders service">
+      <div><p>cluster=acme</p><i data-instance="acme-v1">acme-v1</i><i data-instance="acme-v2" class="hit">acme-v2</i></div>
+      <div><p>cluster=shared</p><i data-instance="shared-1">shared-1</i><i data-instance="shared-2">shared-2</i></div>
+    </div>
+    <script type="application/json" data-cases>{
+      "acme": {"steps": ["Valid token, tenant is acme", "Forward: must be in cluster=acme, prefer version=v2", "No limit set", "2 instances in the cluster, 1 of them v2", "200, served by acme-v2"], "hit": ["acme-v2"]},
+      "beta": {"steps": ["Valid token, tenant is beta", "Forward: must be in cluster=shared", "No limit set", "2 instances in the cluster", "200, served by shared-1 or shared-2"], "hit": ["shared-1", "shared-2"]},
+      "delta": {"steps": ["Valid token, tenant is delta", "Forward: must be in cluster=shared, prefer version=v2", "No limit set", "The shared cluster has no v2, so all of its instances are used. The v2 in acme is never considered", "200, served by shared-1 or shared-2"], "hit": ["shared-1", "shared-2"]},
+      "orphan": {"steps": ["Valid token, tenant is orphan", "Forward: must be in cluster=not-deployed", "No limit set", "No instance qualifies, and no other cluster is tried", "503"], "hit": [], "stop": 4},
+      "gamma": {"steps": ["Valid token, tenant is gamma", "Forward: must be in cluster=shared, 2 requests per second", "Over the limit, refused", "", "429"], "hit": [], "stop": 4},
+      "forged": {"steps": ["The client's X-Tenant-ID: acme is removed and beta is set from the token", "Forward: must be in cluster=shared", "No limit set", "2 instances in the cluster", "200, served by shared-1 or shared-2"], "hit": ["shared-1", "shared-2"]},
+      "unknown": {"steps": ["Valid token, but the tenant is not listed", "Respond directly: refused", "", "", "403"], "hit": [], "stop": 4}
+    }</script>
+  </div>
+  <p>These results come from the <a href="#sample">runnable example</a> on this page, so you can reproduce them on your own computer.</p>
+
+  <h3>What a plugin can decide</h3>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>Decision</th><th>Meaning</th><th>How the gateway enforces it</th></tr></thead>
+    <tbody>
+      <tr><td>Forward or respond</td><td>Continue, or return 401, 403 and so on immediately</td><td>A direct response never reaches the backend</td></tr>
+      <tr><td>Required (<code>Match</code>)</td><td>For example <code>cluster=acme</code></td><td>Returns 503 if no instance qualifies; never crosses the boundary</td></tr>
+      <tr><td>Preferred (<code>Meta</code>)</td><td>For example <code>version=v2</code></td><td>Falls back to all eligible instances inside the boundary, which may include other versions</td></tr>
+      <tr><td>Tenant limit</td><td>Who is limited, and requests per second</td><td>Applied before an instance is chosen; returns 429 when exceeded</td></tr>
+      <tr><td>Request headers</td><td>Tell the backend who the tenant is</td><td>Reserved headers cannot be overridden; sensitive names must be allowed in configuration</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="callout"><strong>Isolation requirements belong in Match.</strong> Compliance, dedicated clusters and data residency all mean “do not serve the request otherwise”. In Meta, a missing instance would let the request reach other instances.</div>
+</section>
+
+<section class="guide-section" id="architecture">
+  <h2>Architecture</h2>
+  <div class="figure-scroll">
+    <div class="flow">
+      <svg viewBox="0 0 800 300" role="img" aria-label="A request passes through route matching, authentication, IDS, rate limiting and instance selection in the gateway, then reaches the tenant's cluster; the plugin can look the tenant up in a tenant platform">
+        <defs><marker id="ids-a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 8 4 0 8z"/></marker></defs>
+        <rect class="zone" x="106" y="20" width="494" height="130" rx="12"/><text class="zone-title" x="120" y="41">Gateway</text>
+        <g class="node"><rect x="6" y="66" width="72" height="50" rx="9"/><text x="42" y="95" text-anchor="middle">Client</text></g>
+        <g class="node"><rect x="122" y="66" width="76" height="50" rx="9"/><text x="160" y="95" text-anchor="middle">Route</text></g>
+        <g class="node"><rect x="220" y="66" width="70" height="50" rx="9"/><text x="255" y="95" text-anchor="middle">Auth</text></g>
+        <g class="node hub"><rect x="312" y="66" width="76" height="50" rx="9"/><text x="350" y="90" text-anchor="middle">IDS</text><text class="sub" x="350" y="106" text-anchor="middle">enforces</text></g>
+        <g class="node"><rect x="410" y="66" width="76" height="50" rx="9"/><text x="448" y="90" text-anchor="middle">Limit</text><text class="sub" x="448" y="106" text-anchor="middle">per tenant</text></g>
+        <g class="node"><rect x="508" y="66" width="76" height="50" rx="9"/><text x="546" y="90" text-anchor="middle">Select</text><text class="sub" x="546" y="106" text-anchor="middle">instances</text></g>
+        <path class="edge" d="M78 91H118" marker-end="url(#ids-a)"/><path class="edge" d="M198 91H218" marker-end="url(#ids-a)"/><path class="edge" d="M290 91H310" marker-end="url(#ids-a)"/><path class="edge" d="M388 91H408" marker-end="url(#ids-a)"/><path class="edge" d="M486 91H506" marker-end="url(#ids-a)"/>
+        <g class="node"><rect x="668" y="28" width="122" height="50" rx="9"/><text x="729" y="52" text-anchor="middle">acme cluster</text><text class="sub" x="729" y="68" text-anchor="middle">cluster=acme</text></g>
+        <g class="node"><rect x="668" y="104" width="122" height="50" rx="9"/><text x="729" y="128" text-anchor="middle">Shared cluster</text><text class="sub" x="729" y="144" text-anchor="middle">cluster=shared</text></g>
+        <path class="edge" d="M584 84 666 56" marker-end="url(#ids-a)"/><path class="edge" d="M584 98 666 126" marker-end="url(#ids-a)"/>
+        <g class="node warm"><rect x="290" y="206" width="120" height="54" rx="9"/><text x="350" y="230" text-anchor="middle">Your plugin</text><text class="sub" x="350" y="247" text-anchor="middle">JavaScript or Go</text></g>
+        <path class="edge" d="M341 116V204" marker-end="url(#ids-a)"/><path class="edge" d="M359 206V118" marker-end="url(#ids-a)"/>
+        <text class="lbl" x="332" y="182" text-anchor="end">request details</text><text class="lbl" x="368" y="182">decision</text>
+        <g class="node opt"><rect x="500" y="206" width="180" height="54" rx="9"/><text x="590" y="230" text-anchor="middle">Tenant platform / Redis</text><text class="sub" x="590" y="247" text-anchor="middle">Go plugins only</text></g>
+        <path class="edge" d="M410 233H498" marker-end="url(#ids-a)"/>
+      </svg>
+    </div>
+  </div>
+  <p>The plugin runs inside the gateway process. Each route with IDS enabled uses one provider.</p>
+
+  <h3>Who is responsible for what</h3>
+  <div class="grid grid-3">
+    <div class="card"><h3>Gateway</h3><ul><li>Matches routes and verifies tokens</li><li>Applies timeouts, concurrency limits and circuit breaking</li><li>Enforces routing, limits and header rules</li><li>Records each decision and where the request went</li></ul></div>
+    <div class="card"><h3>Your plugin</h3><ul><li>Maps an identity to a tenant's placement</li><li>Decides admission, cluster, version and limit</li><li>Manages its own cache and connections</li><li>Explicitly refuses unknown tenants</li></ul></div>
+    <div class="card"><h3>Your business systems</h3><ul><li>Issue and revoke tokens</li><li>Maintain which tenant belongs to which cluster</li><li>Check user permissions</li><li>Isolate tenant data</li></ul></div>
+  </div>
+
+  <h3>Trust boundary</h3>
+  <ul class="checklist">
+    <li><strong>Verify the tenant's identity.</strong> In this example the gateway strips the client's <code>X-Tenant-ID</code>. JWT authentication then sets it from the verified <code>tenant_id</code> claim. Enabling IDS alone does not verify tokens.</li>
+    <li><strong>Declare which headers the plugin sets.</strong> The plugin can read incoming values of headers in <code>header_projection.allowed_headers</code>. Before forwarding, the gateway removes client values the plugin did not replace and preserves trusted identity headers set by gateway authentication. Plugins cannot overwrite reserved headers such as <code>Authorization</code> and <code>Cookie</code>.</li>
+    <li><strong>Backends should accept traffic only from the gateway.</strong> If they can be reached directly, these headers can be forged. Restrict the source with network policy or mTLS.</li>
+  </ul>
+
+  <h3>JavaScript or Go</h3>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th></th><th>JavaScript script</th><th>Go plugin</th></tr></thead>
+    <tbody>
+      <tr><td>Deployment</td><td>Save under <code>plugins/ids</code> and configure <code>provider: js</code> and <code>options.script</code> on the route</td><td>Compile into the gateway. Updates require a new binary and a restart.</td></tr>
+      <tr><td>Redis, databases, HTTP</td><td>Not supported</td><td>Supported</td></tr>
+      <tr><td>Reading the request body</td><td>Not supported</td><td>Supported, up to 8 MiB</td></tr>
+      <tr><td>Handling the sign-in response</td><td>Not supported</td><td>Supported</td></tr>
+      <tr><td>Use it when</td><td>Tenant details are in the token, or the tenant table is in configuration</td><td>Placement is looked up at request time, or you manage sessions</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="guide-section" id="models">
+  <h2>Deployment models</h2>
+  <p>Decide what isolation you need first, then what IDS does within it. The three models can coexist: upgrading a tenant changes its placement, not its domain or client.</p>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>Model</th><th>The plugin returns</th><th>You provide</th><th>Suited to</th></tr></thead>
+    <tbody>
+      <tr><td>Everything shared</td><td>Tenant identity, optionally a limit</td><td>Tenant data isolation in the application</td><td>Many small customers, cost first</td></tr>
+      <tr><td>Shared plus dedicated</td><td><code>cluster=shared</code> or <code>cluster=acme</code></td><td>A <code>cluster</code> label on each instance and a record of tenant placement</td><td>Most B2B SaaS; the recommended starting point</td></tr>
+      <tr><td>Everything dedicated</td><td>A separate <code>cluster</code> per tenant</td><td>Automated cluster provisioning and registration</td><td>Strict compliance, per-customer delivery</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>A dedicated application does not mean dedicated data. Which database a cluster uses is set by your application deployment; the gateway is not involved.</p>
+</section>
+
+<section class="guide-section" id="scenarios">
+  <h2>Scenarios</h2>
+
+  <div class="case">
+    <h3>A customer upgrades to a dedicated cluster</h3>
+    <p>acme signs an enterprise plan that requires dedicated resources. Deploy instances labelled <code>cluster=acme</code>, confirm they are healthy, then change the tenant's placement from shared to acme. The client address stays the same, and changing it back is the rollback.</p>
+    <p>Migrate the data before you switch the placement. The gateway does not synchronize data between clusters.</p>
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/saas.yaml<span class="label">One line, hot reloaded</span></div>
+<pre><span class="k">options</span>:
+  <span class="c"># tenant.acme: "cluster=shared"</span>
+  <span class="k">tenant.acme</span>: <span class="s">"cluster=acme"</span></pre>
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>A few tenants try a new version</h3>
+    <p>Deploy v2 in the same cluster and set a version preference for pilot tenants. If no v2 instance qualifies during selection, the gateway chooses from the other eligible instances in that cluster. If none qualify, it returns 503 without switching clusters.</p>
+    <p>If v1 cannot read data written by v2, falling back is not safe. Put the version in Match instead.</p>
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>Decision returned by the plugin</div>
+<pre>{
+  <span class="k">"action"</span>: <span class="s">"forward"</span>,
+  <span class="k">"discovery"</span>: {<span class="k">"selector"</span>: {
+    <span class="k">"match"</span>: {<span class="k">"cluster"</span>: <span class="s">"shared"</span>},
+    <span class="k">"meta"</span>:  {<span class="k">"version"</span>: <span class="s">"v2"</span>}
+  }}
+}</pre>
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>Limit by plan, so one tenant cannot slow down the rest</h3>
+    <p>The free plan gets 2 requests per second, the professional plan 50. The plugin returns the limit for the plan, and the gateway applies it before contacting a backend.</p>
+    <p>Use the tenant ID as <code>rate_limit.key</code> to give each tenant a separate allowance on each route. To limit by user or partner, use a user ID or partner ID instead.</p>
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>Decision returned by the plugin</div>
+<pre>{
+  <span class="k">"action"</span>: <span class="s">"forward"</span>,
+  <span class="k">"rate_limit"</span>: {<span class="k">"key"</span>: <span class="s">"gamma"</span>, <span class="k">"requests_per_second"</span>: <span class="s">2</span>}
+}</pre>
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>An open platform where partners sign their calls</h3>
+    <p>Partners can sign requests with an app ID and a secret. For legacy clients, build with <code>go build -tags openapi_md5 ./cmd/litegate</code> to include the optional <a href="../docs/en/openapi-md5-ids-plugin.md">OpenAPI MD5 plugin</a>. The default build omits it. It verifies the signature and continues the route. If you also need partner-specific placement or limits, implement those decisions and signature verification together in a custom Go provider. For new protocols, prefer HMAC-SHA256.</p>
+  </div>
+
+  <div class="case">
+    <h3>Finding the cluster before sign-in</h3>
+    <p>A sign-in request has no token yet, but must still reach the right cluster. A Go plugin looks up the placement from a tenant code or email domain. After sign-in succeeds, a response hook saves which cluster the session belongs to, and later requests are looked up by token.</p>
+    <p>The tenant code sent before sign-in only helps find the cluster; it is not a verified identity. See <a href="../docs/en/ids-saas-session-guide.md">SaaS login and cluster routing</a> for the full design.</p>
+  </div>
+</section>
+
+<section class="guide-section" id="failure">
+  <h2>When things fail</h2>
+  <p>The plugin is on the path of every request, so know how it fails before you go live. <code>fail_policy</code> decides what happens when the plugin returns an error. The default is <code>deny</code>.</p>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>What happened</th><th>deny (default)</th><th>allow</th></tr></thead>
+    <tbody>
+      <tr><td>The plugin returned an error, for example Redis is unreachable</td><td>503</td><td><span class="verdict no">Forwarded</span></td></tr>
+      <tr><td>JavaScript queue timeout before execution starts</td><td>503</td><td><span class="verdict no">Forwarded</span></td></tr>
+      <tr><td>Circuit opened solely by ordinary errors or queue timeouts</td><td>503</td><td><span class="verdict no">Forwarded</span></td></tr>
+      <tr><td>Execution timeout, panic or resource limit exceeded</td><td>503</td><td>503</td></tr>
+      <tr><td>Circuit opened with an execution timeout, panic or resource limit violation in the window</td><td>503</td><td>503</td></tr>
+      <tr><td>Provider or route concurrency limit reached</td><td>503</td><td>503</td></tr>
+      <tr><td>No available instance in the target cluster</td><td>503</td><td>503</td></tr>
+      <tr><td>Tenant over its limit</td><td>429</td><td>429</td></tr>
+      <tr><td>The plugin refused the request</td><td>The plugin's status code</td><td>The plugin's status code</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>If the client cancels the request or its deadline expires, the gateway stops waiting. It does not fail open. Canceled calls do not count toward the circuit breaker.</p>
+  <div class="callout"><strong>Use <code>deny</code> when tenant isolation depends on IDS.</strong> With <code>allow</code>, a failed evaluation leaves the route’s existing restrictions in place but omits the plugin’s cluster constraints and dynamic limits. Use it only if forwarding is safe without those decisions.</div>
+  <h3>Staying available when the tenant platform fails</h3>
+  <p>Using <code>deny</code> does not mean every hiccup in the tenant platform takes the whole site down. Cache tenant placement in your Go plugin with a clear expiry: cached tenants keep working, and only tenants that cannot be found are refused. The official <a href="../docs/en/ids-provider-plugin-guide.md"><code>idskit</code></a> package provides caching, merging of concurrent lookups, and caching of misses. The expiry is also the longest delay before disabling a tenant takes effect, so choose one your business can accept.</p>
+</section>
+
+<section class="guide-section" id="lifecycle">
+  <h2>Isolation and reloads</h2>
+  <h3>Can one tenant's problem affect others?</h3>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>Resource</th><th>Isolated by</th><th>Default</th></tr></thead>
+    <tbody>
+      <tr><td>Circuit breaker</td><td>Provider + site key + route name</td><td>Opens for 30 seconds when at least 50% of the last 20 counted calls fail</td></tr>
+      <tr><td>Concurrency per route</td><td>Provider + site key + route name</td><td>0 by default, with no separate route cap</td></tr>
+      <tr><td>Total plugin concurrency</td><td>Shared by every route using the same plugin name</td><td>100</td></tr>
+      <tr><td>Time per evaluation</td><td>Each decision</td><td>500 ms by default. JavaScript also has a 100 ms budget. The earlier deadline wins.</td></tr>
+      <tr><td>Dynamic rate limit</td><td>Provider + site domain + route name + <code>rate_limit.key</code></td><td>The plugin sets the key and rate</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>The site key includes a dedicated port other than 80 or 443. Dynamic rate limits use the domain without the port. For example, sites on ports 8080 and 9090 of the same domain have separate circuits but share a rate limit if the provider, route name and limit key match.</p>
+  <p>With a SaaS site template, each tenant domain has independent circuits. When tenants share a route on the same site, repeated errors for one tenant can open the circuit for everyone on that route. Return a direct 403 response for an unknown tenant.</p>
+  <p>When several routes share <code>js</code>, set <code>max_route_concurrency</code> so that one slow route cannot use all the capacity.</p>
+
+  <h3>What happens when you change something</h3>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>Change</th><th>Restart</th><th>Requests in progress and state</th></tr></thead>
+    <tbody>
+      <tr><td>Route options or tenant placement</td><td>No</td><td>Decisions in progress keep the old options. Active routes retain concurrency counts and circuit state when the provider, site key and route name stay the same.</td></tr>
+      <tr><td>JavaScript code</td><td>No</td><td>The last valid version stays active if validation fails. If you pinned <code>sha256</code>, update the digest with the script.</td></tr>
+      <tr><td>Go plugin code</td><td>Yes</td><td>Rebuild and replace the gateway program</td></tr>
+      <tr><td>Remove the last reference to a provider, then add it back</td><td>No</td><td>Once the old instance retires, its replacement starts with fresh circuits. Outstanding calls still occupy concurrency slots.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>On reload, the gateway can reclaim a route’s state after 10 minutes of inactivity if no calls are in flight and the circuit is no longer open.</p>
+</section>
+
+<section class="guide-section" id="sample">
+  <h2>Run the example</h2>
+  <p>The example serves <code>orders</code> on one domain across two clusters. Use Python 3 and the default LiteGate build with JavaScript enabled. Keep local ports 18080 and 19001–19004 free. No registry or Redis is required. Start at the repository root and replace <code>path/to/litegate</code> with the absolute path to your binary.</p>
+  <div class="code-window terminal">
+    <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal</div>
+<pre><span class="t">$</span> cd examples/ids-saas-routing
+<span class="t">$</span> python verify.py --gateway path/to/litegate
+<span class="s">PASS</span>  acme uses its own cluster, preferring v2
+<span class="s">PASS</span>  beta stays in the shared cluster
+<span class="s">PASS</span>  delta prefers v2 but falls back inside its cluster
+<span class="s">PASS</span>  a forged X-Tenant-ID does not change the cluster
+<span class="s">PASS</span>  missing cluster fails instead of falling back
+<span class="c">... 11 checks in total</span></pre>
+  </div>
+  <p>Add <code>--keep</code> to skip the automated checks, keep the services running and print a <code>curl</code> command for each tenant. Press Ctrl+C to stop.</p>
+
+  <h3>The three files that matter</h3>
+  <div class="code-stack" data-tabs>
+    <div class="tabs" role="tablist" aria-label="Example files">
+      <button class="tab" role="tab" id="t-route" aria-controls="p-route" aria-selected="true" type="button">Route</button>
+      <button class="tab" role="tab" id="t-policy" aria-controls="p-policy" aria-selected="false" tabindex="-1" type="button">Decision script</button>
+      <button class="tab" role="tab" id="t-inst" aria-controls="p-inst" aria-selected="false" tabindex="-1" type="button">Instance labels</button>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="p-route" aria-labelledby="t-route">
+      <div class="code-window"><div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/saas.yaml<span class="label">Excerpt</span></div>
+<pre><span class="k">routes</span>:
+  - <span class="k">name</span>: <span class="s">orders-api</span>
+    <span class="k">match</span>: {<span class="k">path_prefix</span>: <span class="s">/api</span>}
+    <span class="k">service</span>: <span class="s">orders</span>
+    <span class="k">auth</span>:                       <span class="c"># 1. Verify identity</span>
+      <span class="k">type</span>: <span class="s">jwt</span>
+      <span class="k">secret</span>: <span class="s">env://DEMO_JWT_SECRET</span>
+      <span class="k">subject_claim</span>: <span class="s">sub</span>
+      <span class="k">tenant_claim</span>: <span class="s">tenant_id</span>
+    <span class="k">ids</span>:                        <span class="c"># 2. Decide placement</span>
+      <span class="k">provider</span>: <span class="s">js</span>
+      <span class="k">fail_policy</span>: <span class="s">deny</span>
+      <span class="k">options</span>:
+        <span class="k">script</span>: <span class="s">tenant-router.js</span>
+        <span class="k">request_headers</span>: <span class="s">X-Tenant-ID</span>
+        <span class="k">tenant.acme</span>: <span class="s">"cluster=acme,version=v2"</span>
+        <span class="k">tenant.beta</span>: <span class="s">"cluster=shared"</span>
+        <span class="k">tenant.gamma</span>: <span class="s">"cluster=shared,rps=2"</span>
+        <span class="k">tenant.delta</span>: <span class="s">"cluster=shared,version=v2"</span>
+        <span class="k">tenant.orphan</span>: <span class="s">"cluster=not-deployed"</span>
+        <span class="k">tenant.closed</span>: <span class="s">"disabled"</span></pre></div>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="p-policy" aria-labelledby="t-policy" hidden>
+      <div class="code-window"><div class="code-head"><span class="dots"><i></i><i></i><i></i></span>plugins/ids/tenant-router.js<span class="label">Full script</span></div>
+<pre><span class="c">// Maps a verified tenant to the cluster that may serve it.</span>
+<span class="c">// The gateway enforces the decision; this script never forwards traffic itself.</span>
+definePlugin({
+  name: <span class="s">"tenant-router"</span>,
+  apiVersion: 1,
+  capabilities: {
+    ids: {
+      evaluate({request, options}) {
+        <span class="k">const</span> deny = (reason) =&gt; JSON.stringify({
+          action: <span class="s">"respond"</span>, reason, response: {status: 403, body: <span class="s">"Forbidden\n"</span>}
+        });
+
+        <span class="k">const</span> tenant = request.headers[<span class="s">"X-Tenant-Id"</span>]?.[0];
+        <span class="k">const</span> plan = tenant &amp;&amp; options[<span class="s">"tenant."</span> + tenant];
+        <span class="c">// Never fall back to a default cluster for an unknown tenant.</span>
+        <span class="k">if</span> (!plan) <span class="k">return</span> deny(<span class="s">"tenant_unknown"</span>);
+        <span class="k">if</span> (plan === <span class="s">"disabled"</span>) <span class="k">return</span> deny(<span class="s">"tenant_disabled"</span>);
+
+        <span class="k">const</span> fields = {};
+        <span class="k">for</span> (<span class="k">const</span> item <span class="k">of</span> plan.split(<span class="s">","</span>)) {
+          <span class="k">const</span> [key, value] = item.split(<span class="s">"="</span>);
+          fields[key.trim()] = (value || <span class="s">""</span>).trim();
+        }
+        <span class="k">if</span> (!fields.cluster) <span class="k">return</span> deny(<span class="s">"tenant_misconfigured"</span>);
+
+        <span class="k">const</span> selector = {match: {cluster: fields.cluster}};
+        <span class="k">if</span> (fields.version) selector.meta = {version: fields.version};
+        <span class="k">const</span> decision = {
+          action: <span class="s">"forward"</span>,
+          reason: <span class="s">"tenant_routed"</span>,
+          headers: {<span class="s">"X-Tenant-Ref"</span>: [tenant]},
+          discovery: {selector}
+        };
+        <span class="k">if</span> (fields.rps) {
+          decision.rate_limit = {key: tenant, requests_per_second: Number(fields.rps)};
+        }
+        <span class="k">return</span> JSON.stringify(decision);
+      }
+    }
+  }
+});</pre></div>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="p-inst" aria-labelledby="t-inst" hidden>
+      <div class="code-window"><div class="code-head"><span class="dots"><i></i><i></i><i></i></span>plugins/discovery/inventory.js<span class="label">Excerpt</span></div>
+<pre><span class="c">// Stands in for Consul, Litemesh, Docker or Kubernetes</span>
+<span class="k">const</span> orders = [
+  {id: <span class="s">"acme-v1"</span>, port: 19001, metadata: {cluster: <span class="s">"acme"</span>, version: <span class="s">"v1"</span>}},
+  {id: <span class="s">"acme-v2"</span>, port: 19002, metadata: {cluster: <span class="s">"acme"</span>, version: <span class="s">"v2"</span>}},
+  {id: <span class="s">"shared-1"</span>, port: 19003, metadata: {cluster: <span class="s">"shared"</span>, version: <span class="s">"v1"</span>}},
+  {id: <span class="s">"shared-2"</span>, port: 19004, metadata: {cluster: <span class="s">"shared"</span>, version: <span class="s">"v1"</span>}}
+];</pre></div>
+    </div>
+  </div>
+  <p><a class="card-link" href="https://github.com/jamesleeon/LiteGate/tree/HEAD/examples/ids-saas-routing">View the full example</a></p>
+</section>
+
+<section class="guide-section" id="rollout">
+  <h2>Rollout steps</h2>
+  <ol class="flow-steps">
+    <li><strong>Settle where identity comes from</strong><span>Which token field names the tenant, who issues it, and how the gateway verifies it.</span></li>
+    <li><strong>List the hard requirements</strong><span>For each one, ask “may we still serve the request without it?” If not, use Match. If so, use Meta.</span></li>
+    <li><strong>Label the instances</strong><span>Add <code>cluster</code> to their registration and confirm that every cluster has healthy instances.</span></li>
+    <li><strong>Prove the routing with the example</strong><span>Swap in your own tenant and cluster names, without connecting external systems yet.</span></li>
+    <li><strong>Connect the tenant platform</strong><span>If you need lookups at request time, rewrite the script as a Go plugin, add a cache, and agree how quickly disabling a tenant must take effect.</span></li>
+    <li><strong>Start with one low-risk route</strong><span>Keep <code>fail_policy: deny</code>. In Dashboard → Logs, select IDS only and compare each decision with where the request went.</span></li>
+    <li><strong>Rehearse failures, then expand</strong><span>Stop the tenant platform, empty a cluster and forge a tenant header. Confirm the results match the failure table above.</span></li>
+  </ol>
+  <h3>What to watch in production</h3>
+  <ul class="checklist">
+    <li><code>litegate_ids_decisions_total</code> counts <code>forward</code>, <code>respond</code>, <code>error</code> and <code>fail_open</code> decisions. A forward decision does not guarantee upstream success.</li>
+    <li><code>litegate_ids_evaluate_duration_seconds</code> measures how long the gateway waits for a provider decision.</li>
+    <li><code>litegate_ids_rejected_total</code> counts calls blocked by concurrency limits or an open circuit. Group by <code>reason</code> to distinguish them.</li>
+    <li><code>litegate_ids_circuit_state</code> reports the highest circuit state per provider. 0 means closed, 1 half-open and 2 open. See <code>ids_providers[].open_routes</code> in <code>/status/json</code> for affected routes.</li>
+  </ul>
+</section>
+
+<section class="guide-section" id="tradeoffs">
+  <h2>Trade-offs and limits</h2>
+  <dl class="faq">
+    <dt>Why isn't this ordinary middleware?</dt>
+    <dd>A route can have many middlewares, each rewriting the request in ways the gateway cannot interpret. A route has only one IDS plugin, and it returns a structured decision. That is why the gateway can enforce a cluster as a hard boundary and record the full reason.</dd>
+    <dt>Why can't it switch to another service?</dt>
+    <dd>The route decides the service, so the route configuration shows where requests can go, and the scope for permissions and audits stays fixed. If you need another service, write another route.</dd>
+    <dt>Why can't a plugin return a backend address?</dt>
+    <dd>That would bypass service discovery, health checks and load balancing, and a faulty plugin could send requests to any address.</dd>
+    <dt>Can it enforce a global quota per tenant?</dt>
+    <dd>No. IDS limits are counted per route. They protect backends and are not suitable for billing. Count totals across routes in your business systems.</dd>
+    <dt>Does disabling a tenant take effect immediately?</dt>
+    <dd>That depends on the expiry of the plugin's cache. Event notifications can clear the cache early, but a notification can be lost, so you still need an expiry.</dd>
+    <dt>Does it work with gRPC and WebSocket?</dt>
+    <dd>Decisions on the request do. The response hook used for sign-in supports ordinary HTTP only; with it enabled, gRPC and protocol upgrade requests are refused.</dd>
+    <dt>What if a Go plugin hangs?</dt>
+    <dd>The gateway stops waiting on time and returns 503, but it cannot force Go code to stop. The stuck call keeps its concurrency slot until it returns, so every external call must respect the deadline it is given.</dd>
+  </dl>
+
+  <h3>Read more</h3>
+  <ul class="more">
+    <li><a href="../docs/en/ids-overview.md"><span class="lvl l1">Start</span>IDS overview</a></li>
+    <li><a href="../docs/en/ids-recipes.md"><span class="lvl l2">More</span>Decision recipes</a></li>
+    <li><a href="../docs/en/ids-saas-session-guide.md"><span class="lvl l2">More</span>SaaS login and sessions</a></li>
+    <li><a href="../docs/en/ids-observability.md"><span class="lvl l2">More</span>Decision traces</a></li>
+    <li><a href="../docs/en/ids-plugin-caveats.md"><span class="lvl l2">More</span>Plugin pitfalls and checklist</a></li>
+    <li><a href="../docs/en/ids-provider-plugin-guide.md"><span class="lvl l3">Reference</span>Plugin contract and configuration</a></li>
+  </ul>
+</section>
+
+</div>
+</div>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <a class="brand" href="index.html"><span class="brand-mark">L</span>LiteGate</a>
+      <p class="note">An HTTP / TCP gateway in a single binary. This site is served by LiteGate.</p>
+    </div>
+    <div>
+      <h4>Learn</h4>
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="features.html">All features</a></li>
+        <li><a href="ecosystem.html">Lite ecosystem</a></li>
+        <li><a href="https://github.com/jamesleeon/LiteGate/blob/master/CHANGELOG.md">Changelog</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Docs</h4>
+      <ul>
+        <li><a href="../docs/en/">Docs home</a></li>
+        <li><a href="../docs/en/user/cookbook/README.md">Cookbook</a></li>
+        <li><a href="../docs/en/user/11-troubleshooting/faq.md">FAQ</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Community</h4>
+      <ul>
+        <li><a href="https://github.com/jamesleeon/LiteGate">GitHub</a></li>
+        <li><a href="https://github.com/jamesleeon/LiteGate/issues">Issues</a></li>
+        <li><a href="../ids.html" data-lang-switch="zh">中文</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

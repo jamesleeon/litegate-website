@@ -197,7 +197,7 @@
         <h2>Rather not write YAML? Tell an AI in one sentence</h2>
         <p>LiteGate ships an MCP server. Once Claude Code, Cursor or another AI assistant connects, it can read the existing configuration, generate a site, validate it, show the diff, save it and verify it with a real request. When something breaks, it can trace routes and read error logs.</p>
         <ol class="flow-steps">
-          <li><strong>Connect your AI assistant</strong><span>Run one command locally, or turn on the token-protected SSE endpoint of a running gateway.</span></li>
+          <li><strong>Connect your AI assistant</strong><span>Enable the running gateway's token-protected SSE endpoint, then configure your AI client to connect.</span></li>
           <li><strong>Describe what you want</strong><span>"Send /api to 8080, serve ./dist for everything else, and enable HTTPS."</span></li>
           <li><strong>Validated before it applies</strong><span>The AI validates and shows you the diff before saving and verifying. With release control on, changes land in a draft until you confirm.</span></li>
         </ol>
@@ -206,8 +206,9 @@
       <div class="code-stack">
         <div class="code-window terminal">
           <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">one-time setup</span></div>
-<pre><span class="t">$</span> claude mcp add litegate -- \
-    litegate mcp -config /etc/litegate/config.yaml</pre>
+<pre><span class="t">$</span> claude mcp add --transport sse litegate \
+    https://ops.example.com/mcp/sse \
+    --header "Authorization: Bearer &lt;token&gt;"</pre>
         </div>
         <div class="code-window">
           <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>AI assistant<span class="label">illustrative tool calls</span></div>
@@ -361,9 +362,9 @@
         <h3>Get it running</h3>
         <p>Install, write a first site, learn hot reload and validation.</p>
         <ul>
-          <li><a href="../docs/en/user/01-getting-started/installation.html">Installation</a></li>
-          <li><a href="../docs/en/user/01-getting-started/quick-start.html">Quick start</a></li>
-          <li><a href="../docs/en/user/cookbook/01-basics.html">Basics: get a site running</a></li>
+          <li><a href="../docs/en/user/01-getting-started/installation.md">Installation</a></li>
+          <li><a href="../docs/en/user/01-getting-started/quick-start.md">Quick start</a></li>
+          <li><a href="../docs/en/user/cookbook/01-basics.md">Basics: get a site running</a></li>
         </ul>
       </div>
       <div class="path-step" data-animate>
@@ -372,8 +373,8 @@
         <p>Find your scenario and adapt the minimal configuration to your domains and backends.</p>
         <ul>
           <li><a href="guide.html">Guide</a></li>
-          <li><a href="../docs/en/user/cookbook/README.html">Cookbook</a></li>
-          <li><a href="../docs/en/user/cookbook/04-pitfalls.html">Common errors</a></li>
+          <li><a href="../docs/en/user/cookbook/README.md">Cookbook</a></li>
+          <li><a href="../docs/en/user/cookbook/04-pitfalls.md">Common errors</a></li>
         </ul>
       </div>
       <div class="path-step" data-animate>
@@ -381,9 +382,9 @@
         <h3>Concepts and reference</h3>
         <p>How sites, routes, actions and middleware fit together, and every field.</p>
         <ul>
-          <li><a href="../docs/en/user/03-configuration/site-yaml-v2-concepts.html">Site YAML structure</a></li>
-          <li><a href="../docs/en/user/02-concepts/routing-priority.html">Routing priority</a></li>
-          <li><a href="../docs/en/user/03-configuration/global-config.html">Global configuration</a></li>
+          <li><a href="../docs/en/user/03-configuration/site-yaml-v2-concepts.md">Site YAML structure</a></li>
+          <li><a href="../docs/en/user/02-concepts/routing-priority.md">Routing priority</a></li>
+          <li><a href="../docs/en/user/03-configuration/global-config.md">Global configuration</a></li>
         </ul>
       </div>
       <div class="path-step" data-animate>
@@ -391,9 +392,9 @@
         <h3>Production and extensions</h3>
         <p>Run it as a service or container, wire up monitoring, and write plugins when needed.</p>
         <ul>
-          <li><a href="../docs/en/user/10-deployment/production.html">Production deployment</a></li>
-          <li><a href="../docs/en/user/08-observability/metrics.html">Metrics</a></li>
-          <li><a href="../docs/en/user/12-plugins/README.html">Plugins</a></li>
+          <li><a href="../docs/en/user/10-deployment/production.md">Production deployment</a></li>
+          <li><a href="../docs/en/user/08-observability/metrics.md">Metrics</a></li>
+          <li><a href="../docs/en/user/12-plugins/README.md">Plugins</a></li>
         </ul>
       </div>
     </div>
@@ -433,9 +434,9 @@
       <h4>Docs</h4>
       <ul>
         <li><a href="../docs/en/">Docs home</a></li>
-        <li><a href="../docs/en/user/01-getting-started/quick-start.html">Quick start</a></li>
-        <li><a href="../docs/en/user/cookbook/README.html">Cookbook</a></li>
-        <li><a href="../docs/en/user/11-troubleshooting/faq.html">FAQ</a></li>
+        <li><a href="../docs/en/user/01-getting-started/quick-start.md">Quick start</a></li>
+        <li><a href="../docs/en/user/cookbook/README.md">Cookbook</a></li>
+        <li><a href="../docs/en/user/11-troubleshooting/faq.md">FAQ</a></li>
       </ul>
     </div>
     <div>

@@ -43,14 +43,28 @@ entrypoints:
 http:
   port: 80
   https_port: 443
+  # https_redirect_port: 443  # Public HTTPS redirect port. Omit to use the bound HTTPS port.
   response_header_timeout: 60    # Optional. Default response-header timeout, in seconds
   # upstream_transport_shards: 1  # Optional. Connection pools per upstream endpoint, to cut pool-lock contention under high concurrency; default 1 = off
   # upstream_buffer_size: 32768   # Optional. Upstream HTTP/1 connection read/write buffer in bytes (4096..65536, default 32768); large bodies bypass it
   # upstream_client: fast         # Optional. Default fast: plaintext HTTP/1.1 upstreams use a synchronous pool (lower overhead) and TLS/mTLS/HTTP2/gRPC/WebSocket automatically use the standard client; standard uses Go's net/http Transport everywhere
+  # server_engine: standard      # Optional. Server loop for plaintext HTTP/1.1 entrypoints: standard (default, Go net/http) | native (LiteGate's own loop, see 1.3); restart required
+  # tls_h1_engine: standard      # Optional. Server loop for HTTP/1.1 after crypto/tls handshake: standard (default, Go net/http) | native (LiteGate's own loop, see 1.4); restart required
   # listen_backlog: 65535        # Optional. Windows only: TCP accept queue length (1..65535, default 65535). Needs a `make windows` build; Go's default is about 200, so connection bursts get refused
   # drain_delay: 5               # drain wait in seconds; omitted = auto, 0 = off, N = fixed N seconds
   # drain_delay_ms: 250          # optional millisecond override, taking precedence over drain_delay
+  # read_header_timeout: 15      # Optional. Seconds to read request headers, including the wait for the first byte. Default 30 on web, 15 elsewhere
+  # read_timeout: 0              # Optional. Seconds to read the whole request, body included. Default 0 = no limit, so large uploads are not cut off
+  # write_timeout: 0             # Optional. Seconds to write the whole response. Default 0 = no limit; a non-zero value also ends SSE and streaming responses
+  # idle_timeout: 120            # Optional. Keep-alive idle connection timeout in seconds, shared by HTTP/1.1 and HTTP/2
+  # max_header_bytes: 1048576    # Optional. Request line plus headers in bytes (4096..16777216); also the HTTP/2 header list limit
+  # h2_max_concurrent_streams: 128 # Optional. Concurrent streams per HTTP/2 connection (1..10000)
+  # favicon_fallback: true       # Optional. When the upstream answers GET/HEAD /favicon.ico with 4xx/5xx, the gateway returns 204; default true, false passes it through
 ```
+
+**Inbound timeouts and header limits**: `read_header_timeout`, `read_timeout`, `write_timeout`, `idle_timeout`, `max_header_bytes` and `h2_max_concurrent_streams` apply to HTTP/1.1 and HTTP/2 on every gateway entrypoint (`web`, `websecure` and extra entrypoints). Omitted or 0 keeps the built-in defaults, matching earlier releases. HTTP/3, metrics, pprof and the Dashboard are unaffected. Changing any of these fields requires a restart; a hot reload containing such a change is rejected. With `server_engine: native` or `tls_h1_engine: native`, setting `read_timeout`, `write_timeout` or a small `max_header_bytes` hands connections to Go net/http.
+
+**Favicon fallback (`favicon_fallback`)**: browsers request `/favicon.ico` on every site. A backend without the file often returns 404 or even 500, which monitoring and the Dashboard then count as errors. The fallback is on by default: when a proxy route gets a 4xx/5xx for `GET`/`HEAD /favicon.ico`, the gateway returns `204 No Content` (cached for a day) instead, without retrying and without counting it toward the circuit breaker or passive health. A real icon from the backend passes through unchanged. Set `favicon_fallback: false` to turn it off; the change hot-reloads.
 
 **Shutdown drain (`drain_delay`)**: on a stop signal, `/readyz` starts returning 503 and LiteGate actively deregisters from Consul / litemesh, then waits before closing its listeners so load balancers in front stop sending new requests.
 
@@ -196,6 +210,32 @@ use these TCP 443 routes. Avoid unintentionally assigning the same hostname to
 an L4 Stream and an HTTP site: SNI dispatch happens before HTTP routing.
 See the [L4 guide](l4-guide.md) for complete Stream scenarios.
 
+### 1.3 Plaintext HTTP/1.1 server engine (`http.server_engine`)
+
+```yaml
+http:
+  server_engine: native   # default: standard
+```
+
+`native` serves plaintext HTTP/1.1 entrypoints (`web`, non-TLS extra entrypoints and unix sockets) with LiteGate's own connection loop; routing, middleware, plugins and proxying are unchanged. It helps most when the gateway is CPU-bound; measure the effect with your workload. This is a global setting, defaults to `standard`, and requires a restart when changed.
+
+- Only the common request shape is handled natively: a standard HTTP/1.1 request line, exactly one Host, an optional single Content-Length body, and headers within 8 KB / 100 lines.
+- Everything else (chunked bodies, WebSocket/Upgrade, `Expect: 100-continue`, HTTP/1.0, h2c, malformed input) is handed to Go's net/http with the bytes already read, and that connection stays on net/http, so behaviour matches `standard` exactly. Hand-offs are counted by reason in `litegate_http1_native_handoffs_total{reason}`.
+- Client disconnects are watched once a request has run for 1 second (net/http watches every request); an abandoned request then still cancels its upstream call, and shorter requests skip the cost.
+- HTTPS, HTTP/2 and HTTP/3 keep their existing protocol stacks.
+- Response header fields may appear in a different order from `standard`.
+
+### 1.4 TLS HTTP/1.1 server engine (`http.tls_h1_engine`)
+
+```yaml
+http:
+  tls_h1_engine: native   # default: standard; restart after changing
+```
+
+This setting is independent of the plaintext `server_engine`. Go `crypto/tls` still handles handshakes, certificate verification, mTLS and encryption. Only HTTP/1.1 uses the native request loop after the handshake; H2 and other ALPN protocols return to the existing net/http stack, retaining any H2 patch compiled into the binary. HTTP/3 is unaffected.
+
+The native request subset, fallback behavior and disconnect watcher are the same as in 1.3: cancellation can be delayed by about one second. Whole-request `read_timeout`, `write_timeout` or smaller header limits retain the net/http path to enforce those policies. The default is `standard`. To roll back, set it to `standard` and restart.
+
 ## 2. Static TLS
 
 ```yaml
@@ -209,7 +249,9 @@ tls:
   local_ca_trust: false                 # install into the system trust store on first generation (local development only)
 ```
 
-The local CA is the equivalent of Caddy's `tls internal`: it self-signs leaf certificates on demand for local domains. In `local_ca_domains`, a leading dot means suffix match. `local_ca_trust` installs the CA into the system trust store on first generation — enable it for local development only.
+When `tls.enabled` is omitted and `auto_cert.enabled` is `false`, HTTPS does not listen even if a site has a certificate; startup and hot reload log one warning. Set `tls.enabled: true` to serve site certificates. An explicit `enabled: false` is treated as intentional and stays silent.
+
+The local CA is the equivalent of Caddy's `tls internal`: it self-signs leaf certificates on demand for local domains. In `local_ca_domains`, a leading dot means suffix match. `local_ca_trust` installs the CA into the system trust store on first generation — enable it for local development only. Run `litegate trust` to install the root manually (it reads `--certs-dir`, or `tls.certs_dir` from the config, default `./certs`), and `litegate untrust` to remove every LiteGate root from the system. Windows uses the current user's store; macOS uses the System keychain and Debian/Ubuntu or Fedora/RHEL use their CA directories, which need administrator rights.
 
 ---
 
@@ -217,15 +259,15 @@ The local CA is the equivalent of Caddy's `tls internal`: it self-signs leaf cer
 
 Setting `auto_cert.enabled: false` disables automatic issuance and renewal, including TLS handshakes and hot reloads. Enabled `dns_providers` groups are prepared before site certificates. Sites covered by a configured wildcard wait for that group; a failed group does not trigger a separate HTTP-01 order. Wildcards use DNS-01.
 
-Auto-Cert is enabled by default; set `enabled: false` to disable issuance. Concrete domain sites using the standard HTTPS listener automatically prepare certificates after TCP 443 binds successfully. Existing valid exact, SAN, or wildcard certificates are reused first; missing certificates default to HTTP-01. HTTP-only `web` bindings, IP addresses, and wildcard routing patterns are excluded.
+Auto-Cert is enabled by default; set `enabled: false` to disable issuance. HTTPS sites with a concrete domain or IP automatically prepare certificates after the standard TCP 443 listener binds successfully. Existing valid matching certificates are reused first; missing certificates default to HTTP-01. HTTP-only `web` bindings, wildcard routing patterns, and unspecified addresses such as `0.0.0.0` / `::` are excluded.
 
 Site `https: true` controls HTTP-to-HTTPS redirects independently of issuance. HTTP-01 requires DNS pointing to this gateway and publicly reachable TCP 80. `on_demand.enabled` enables the additional SaaS authorization flow for domains not configured in advance; ordinary configured sites do not need it.
 
 ```yaml
 auto_cert:
   enabled: true
-  email: "litegate@example.com" # Default placeholder; replace if your CA requires a real address
-  domains: []                    # legacy field, kept for compatibility
+  email: ""                      # Your own address; example.com and other placeholder domains are rejected at startup, empty registers without a contact
+  domains: []                    # Explicit certificate group of DNS names or IP addresses
   certs_dir: "./certs"
   default_challenge: "http"      # default challenge type: "http" (port 80) or "tls-alpn" (port 443)
   storage_secret: ""             # Optional: symmetric key encrypting the ACME account private key (>= 32 bytes)
@@ -235,8 +277,11 @@ auto_cert:
   acme_url: ""                   # custom ACME directory URL (required when ca_provider is custom)
   acme_ca_cert: ""               # private ACME root certificate path, or inline PEM
   acme_headers: {}                # extra headers for private ACME requests
+  proxy: ""                      # Outbound ACME proxy; empty uses environment proxies
   eab_kid: ""                    # External Account Binding key ID (ZeroSSL / GTS)
   eab_hmac: ""                   # External Account Binding HMAC key (ZeroSSL / GTS)
+  acme_engine: native            # Only native is supported (lego was removed); may be omitted
+  acme_profile: ""               # Both engines support profiles; empty selects by CA / identifiers
 
   provider: ""                   # legacy single-provider mode
   provider_config: {}
@@ -260,7 +305,8 @@ auto_cert:
   renew_days: 10
   check_interval: 24
   use_staging: false
-  propagation_dns: ["223.5.5.5", "114.114.114.114"]
+  propagation_dns: []            # empty = auto: probes 1.1.1.1/8.8.8.8 and 223.5.5.5/119.29.29.29, uses the faster fully reachable pair
+  dns_transport: udp             # DNS-01 lookups: udp (default) or tcp
   bootstrap_dns: ""
 
   dns_update:
@@ -280,24 +326,79 @@ auto_cert:
 
   webhook_url: ""
   webhook_token: ""
+  # Private keys are excluded by default; HTTP delivery requires both options below.
+  # HTTP exposes private keys and tokens to interception; assess your network first.
+  webhook_include_key: false
+  webhook_allow_insecure_key: false
 ```
 
 Field reference:
 
+Certificate webhooks deliver initial issuance and renewal events. `webhook_include_key` defaults to `false`; HTTPS can carry private keys when it is enabled. Plain HTTP additionally requires `webhook_allow_insecure_key: true` (default `false`), otherwise the private key is stripped. Explicit HTTP delivery logs one warning per certificate manager instance because private keys and tokens can be intercepted. `webhook_token` is sent in `X-LiteGate-Token`. Webhook configuration changes require a gateway restart.
+
+`auto_cert.proxy` sets the outbound ACME proxy for all configured CAs. Supported URL schemes: `http`, `https`, `socks5`, `socks5h`; optional proxy credentials may be included. Empty uses `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`; an explicit proxy overrides them, including `NO_PROXY`. Invalid addresses fail configuration validation. DNS provider APIs and site reverse proxies are unaffected. HTTP-01 validation still reaches the domain on public port 80 and must be routed to LiteGate; this setting does not provide inbound connectivity. Changes require a gateway restart. MCP hides proxy URLs containing credentials and preserves the original value when saving the redacted placeholder.
+
+
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `enabled` | bool | Enables automatic certificates; defaults to `true`; set `false` to disable issuance |
+| `email` | string | ACME account contact, empty by default. Use an address you read: public CAs reject `example.com`, `.test` and other reserved domains, so these fail the startup check (except with `ca_provider: custom`). Empty registers the account without a contact and is reported at startup |
 | `ca_provider` | string | Certificate authority provider. Defaults to `letsencrypt` |
+| `ca_providers` | array | Optional ordered CA failover list; stops on success. A nonempty list replaces legacy top-level CA, EAB, URL, trust-root and header settings. Entry fields: `provider`, `eab_kid`, `eab_hmac`, `acme_profile`; custom CAs also accept `acme_url`, `acme_ca_cert`, `acme_headers`. Google/ZeroSSL need EAB in their own entries. Cannot be combined with plugin `issuer` or contain duplicate authorities. Changes to existing storage's CA order require resetting `_cluster_ca_provider` through the CA migration procedure, preserving certificates and account keys |
+| `key_algorithm` | string | Locally generated certificate key algorithm: `rsa` or `ecdsa`. When omitted, ECDSA P-384 is used (a bare `key_size` still means RSA). Applied at normal renewal or manual reissue, without immediately replacing valid certificates. External CSR public keys remain caller-selected |
+| `key_size` | int | RSA only: `2048` (default), `3072`, `4096`; incompatible with ECDSA |
+| `key_curve` | string | ECDSA only: `P384` (default), `P256`, also `P-256`, `P-384`; incompatible with RSA |
+| `reject_p256_ca` | bool | Renews affected managed certificates valid beyond 2027-03-15 early. Prefers verified alternatives on the same order. Tries the next CA if the chain requires a P-256 CA or a built-in production CA path cannot be verified. When omitted, it applies to the production endpoints of the built-in public CAs (Let's Encrypt, ZeroSSL, Google), not to custom or staging endpoints; an explicit `true`/`false` applies to every ACME CA. Plugin `issuer` is unaffected |
 | `acme_url` | string | Custom ACME directory URL. Required when `ca_provider=custom` |
+| `acme_ca_cert` | string | PEM file path or inline PEM bundle for custom ACME. Adds trust roots to the system-root-based pool for ACME HTTPS and issued certificate chain verification. If the service TLS root and issuing CA root differ, include both in the bundle. Verification stays enabled; the OS trust store is unchanged |
 | `eab_kid` | string | External Account Binding key ID (mandatory for ZeroSSL/GTS) |
 | `eab_hmac` | string | External Account Binding HMAC key (mandatory for ZeroSSL/GTS) |
-| `storage_secret` | string | Optional AES-256-GCM key encrypting the ACME account private key at rest. Must be at least 32 bytes |
+| `dns_transport` | string | How DNS-01 lookups reach DNS servers: `udp` (default; TCP when an answer is truncated) or `tcp` (TCP only). Applies to CNAME following, zone discovery and the propagation check (authoritative by default, recursive with `disable_complete_propagation`); for networks where UDP is intercepted or answers are stale. A DNS provider's `config.dns_transport` overrides it |
+| `acme_engine` | string | ACME engine. Only `native` (the default, built-in `pkg/acme`) is supported, and the field may be omitted. The lego engine has been removed: `lego` fails the config check and startup with a hint to remove the field or set `native`. Certificates and account keys issued by lego in earlier releases keep loading and renewing from the same storage. The `LITEGATE_ACME_ENGINE` environment variable takes precedence |
+| `acme_profile` | string | Certificate profile advertised by the CA directory. An explicit value takes precedence. When empty, only IP orders against Let's Encrypt production or staging automatically select `shortlived`; DNS-only orders and other CAs retain the CA default |
+| `domains` | array | Explicit certificate group of DNS names or IPs to issue and renew, expressing ACME intent. HTTPS sites and auto-cert-enabled Streams satisfying the CA and Local CA policies below can also trigger issuance without duplicate entries here |
+| `renew_days` | int | Days before expiry to renew, default `10`. The effective window is capped at one third of the certificate's full validity so a new short-lived certificate is not immediately due again |
+| `check_interval` | int | Periodic check interval in hours, default `24`. For short-lived certificates, use `1` to check hourly |
+| `storage_secret` | string | Optional AES-256-GCM key encrypting the ACME account private key at rest. Must be at least 32 bytes. Required when an existing account key is encrypted; omission fails startup and preserves the ciphertext |
 | `dns_providers` | array | Multiple DNS provider configurations |
 | `ddns.ipv4` / `ddns.ipv6` | string | Pin the IP manually |
 | `dns_update` | object | Publishes this gateway's internal IP per domain into LiteMesh KV for LiteDNS internal resolution (requires litemesh) |
 | `on_demand.ask` | string | Authorization check URL for on-demand issuance |
 | `on_demand.kv_prefix` | string | KV prefix holding on-demand domain authorizations |
 | `on_demand.saas_template_site` | string | Template site SaaS domains bind to |
+
+Multi-CA issuance tries entries in configured order and skips cooling authorities. Rate limits use a fixed `Retry-After` deadline, or a one-hour cooldown without a valid deadline; account configuration errors cool down for 24 hours. Cooldowns are local to the process and reset on restart. Explicit identifier validation or DNS record write failures stop failover; CA network failures and timeouts can continue to the next authority. An equivalent one-entry list preserves the legacy single-CA identity and requires no metadata reset. Global CA and key-policy changes require a restart. See [automatic certificates](../06-certificates/auto-cert.md) for examples, failure handling and storage migration.
+
+**IP address certificates**: issuance can be triggered by an HTTPS site with a concrete IP, a Stream listing an IP with automatic certificates enabled, or an explicit `auto_cert.domains` group. DNS wildcard authorization does not cover IPs. For the default or a named public CA, automatic site/Stream collection includes only public IPs, excluding loopback, private, link-local, CGNAT, multicast and unspecified addresses; an explicit custom `acme_url` or issuer plugin can use internal IPs. Explicit groups retain the user's issuance intent and must satisfy the selected CA's policy. Use HTTP-01 (TCP 80) or TLS-ALPN-01 (TCP 443); DNS-01 cannot validate an IP. The example below uses `auto_cert.domains`, where IPv6 must be a bare address without `[]`, a port, or a zone such as `%eth0`. Replace these reserved examples with real public IPv4 / IPv6 addresses you control and the CA can reach when using Let's Encrypt. Private addresses require a private ACME CA that supports IP certificates.
+
+**Local CA precedence**: when `tls.local_ca` is enabled and allows a name/IP, sites/Streams without an explicit ACME group use Local CA rather than implicitly submitting it to ACME. `auto_cert.domains` or an enabled managed DNS group expresses explicit ACME intent and continues through that group; remove the matching ACME group to use Local CA. Disabling Local CA does not prevent public-IP issuance. For production switching, certificate reuse and renewal acceptance, see [Moving from lego to native](../06-certificates/native-acme-migration.md).
+
+```yaml
+auto_cert:
+  enabled: true
+  ca_provider: letsencrypt
+  acme_engine: native
+  domains: ["203.0.113.10", "2001:db8::10"]
+  default_challenge: tls-alpn
+  check_interval: 1
+  # acme_profile: shortlived  # Also selected automatically for LE IP orders
+```
+
+Let's Encrypt's `shortlived` profile currently issues certificates valid for **160 hours**. The CA directory determines profile availability; see [Let's Encrypt profiles](https://letsencrypt.org/docs/profiles/). The default 24-hour check interval can handle this lifetime; an hourly interval leaves more opportunities to retry renewal failures. The one-third cap reduces `renew_days: 10` to about 53 hours 20 minutes before expiry for a 160-hour certificate. Set `acme_profile` explicitly if a private CA requires one; an empty setting does not force `shortlived` on that CA.
+
+**DNS-01 on mainland China networks**: the defaults are UDP with an auto-selected public pair (`1.1.1.1` / `8.8.8.8` or `223.5.5.5` / `119.29.29.29`, whichever fully answers faster; `223.5.5.5` / `114.114.114.114` if neither answers), used for CNAME following and zone discovery; the default propagation check queries authoritative DNS directly and is not affected by recursive caches. The following mainly applies when `disable_complete_propagation` switches the check to recursive resolvers. Hosting DNS on Aliyun does not mean a recursive resolver immediately sees new TXT records. Check propagation from the deployment host. If logs show old TXT values, `expected_present=false`, or an authoritative response without AA, try the following, after confirming TCP port 53 to these servers is reachable:
+
+```yaml
+auto_cert:
+  dns_transport: tcp
+  propagation_dns: ["1.1.1.1:53", "8.8.8.8:53"]
+```
+
+TCP does not clear recursive caches. In an Aliyun repeat-issuance test within a 600-second TTL, the mainland resolvers returned old values over both UDP and TCP while the public resolvers over TCP returned the new values. This describes the tested network, not every mainland deployment. To keep using the original resolvers, wait for the cached records to expire, or increase the provider's `config.timeout` to cover the remaining TTL plus polling time. Persistent missing-AA responses require investigating the DNS path; a longer timeout alone will not fix them. Do not hide the issue by skipping propagation checks.
+
+The native engine budgets each DNS order for at least ten minutes, extending it to cover the provider's propagation `timeout`, a configured positive `propagation_wait`, and two extra minutes. Longer propagation settings are no longer cut off by a fixed ten-minute order deadline. When checks are skipped, the budget excludes the propagation-check `timeout`. A shorter caller deadline still applies. `propagation_wait` runs once for the group of DNS challenges. Explicit `propagation_wait: "0s"` with `skip_propagation_check: "true"` immediately skips propagation checks, matching lego; `skip_propagation_check` alone has no effect without a configured `propagation_wait`.
+
+On-demand authorization, locking and existing-certificate reads retain a two-minute preparation budget. Actual native issuance uses the order budget above, so long DNS propagation is not constrained by the preparation phase's fixed two-minute limit. Shutdown, a parent deadline or loss of the distributed lock can still cancel it. Prepare certificates ahead of production traffic when propagation is slow; do not rely on the first browser handshake waiting for the full issuance process.
 
 ---
 
@@ -357,12 +458,14 @@ consul:
 
 ```yaml
 litemesh:
-  enabled: true
-  address: "127.0.0.1:8787"
+  enabled: false
+  address: "127.0.0.1:8080"
   token: ""
   namespace: ""
-  mtls: true
+  mtls: false
   spiffe_id: ""
+  workload_service_id: ""
+  workload_token: ""
   mtls_port: 8443
   roles:
     config_watch: false
@@ -380,6 +483,11 @@ litemesh:
     meta:
       version: "1.0"
 ```
+
+
+Use the same `-litemesh-namespace prod` for publishing and bootstrap, or set `LITEGATE_LITEMESH_NAMESPACE`. Without an override, bootstrap reads the main configuration from `default`. The ordinary API token must match Litemesh `auth.token`. Namespaces do not provide tenant ACLs.
+
+Workload credentials permit certificate signing, policy reads and explicit `authz` / `cert` subscriptions, but not KV access or registration writes. Configure ordinary API credentials separately for configuration watches and discovery. With mTLS enabled, certificate bootstrap retries in the background and `/readyz` requires a valid certificate and ready policy cache. Shared certificate locks and CAS do not provide global mutual exclusion across network partitions.
 
 ---
 
@@ -419,6 +527,8 @@ Service tags (`litegate.entrypoints.<name>.address`, `litegate.tcp.port`, `liteg
 `network_mode` selects between the container network IP (`internal`) and the host port-mapped IP (`external`). Swarm detection is opt-in through `swarm_auto_detect: true` or `LITEGATE_SWARM_AUTO_DETECT=true`; `swarm_mode: true` explicitly enables Swarm without detection. Detection failures reject startup rather than silently selecting standalone mode.
 
 Docker catalogs also accept `constraints`, a strict expression composed of `Label("key", "value")`, `LabelRegex("key", "regex")`, `!`, `&&`, `||`, and parentheses. It filters original container/Service labels on complete snapshots and event refreshes, including declarations with zero Tasks. Invalid expressions reject startup. For example: `constraints: 'Label("team", "payments") && !LabelRegex("environment", "^test$")'`.
+
+Setting `traefik_labels: true` on a Docker catalog also reads `traefik.*` labels on containers and Swarm Services. They are translated to the equivalent `litegate.*` labels and validated by the same rules. Workloads that declare `litegate.*` labels keep them, and their `traefik.*` labels are ignored. A label LiteGate cannot reproduce exactly (for example the digestAuth middleware, ipStrategy or TCP TLS termination) rejects the whole workload; diagnostics name the original label key, never its value. The option is off by default, so a gateway running alongside Traefik claims only the catalogs it is told to. See Migrating from Traefik for the mapping.
 
 An SSH endpoint uses pure Go SSH and executes the fixed command `docker system dial-stdio`; the remote host must provide Docker CLI access for that user. The same client performs Swarm detection and later discovery calls. Operator authentication and host trust are configured on the catalog:
 
@@ -497,12 +607,14 @@ redis:
 dashboard:
   enabled: true
   port: 9999
+  address: 127.0.0.1             # listen IP; empty listens on all interfaces (legacy default, logs a warning)
   username: "admin"
   password: "$2a$..."
   token: ""                      # management API token, checked against the X-API-Key header
   cookie_secret: ""              # cookie encryption key (AES-256)
   allowed_origins: []            # origins allowed for CORS and WebSocket access (empty means same-origin only)
   require_secure_cookie: false   # require the dashboard session cookie to travel over HTTPS only
+  theme: light                   # default look of all dashboard pages: light (default) | dark | auto
 
 metrics:
   enabled: false
@@ -513,22 +625,28 @@ pprof:
   port: 6060
 ```
 
+Failed dashboard logins are limited per client: after 5 failures within 5 minutes, further attempts get `429` until the window passes. Logging out revokes the session cookie. The `/login` shortcut that forwards to the dashboard is only offered on IP access and catch-all (`*`) sites, never under named hosts.
+
 `token` is the management API token checked against the `X-API-Key` header. `allowed_origins` lists origins allowed for CORS and WebSocket access; empty means same-origin only.
+
+`theme` sets the default look of every dashboard page, the login page included: `light` (the default when omitted), `dark`, or `auto` to follow each viewer's operating-system setting. It is only a default: a viewer who picks a theme with the sun/moon button keeps that choice in their own browser, and it wins over this setting. The dashboard never writes this key. An unknown value logs a warning and falls back to `light`. Like the other `dashboard` keys, it is read at startup; restart to apply a change.
 
 
 ### Go runtime (runtime)
 
-Tunes the Go garbage collector (GC). When omitted, Go's defaults apply and behavior is unchanged.
+Tunes the Go scheduler and garbage collector (GC). Omitted fields use Go's defaults.
 
 ```yaml
 runtime:
+  gomaxprocs: 4         # Maximum threads executing Go code at once; omit or use 0 for automatic selection
   gc_percent: 200        # same as GOGC, 25-1000; omit for Go's default of 100
   memory_limit: 1GiB     # same as GOMEMLIMIT, units B/KiB/MiB/GiB/TiB, at least 64MiB
 ```
 
 * **`gc_percent`**: how far, as a percentage of the live heap, the heap may grow before the next collection. LiteGate keeps little resident memory, so under the default it can collect dozens of times per second at high load; `200` noticeably reduces collections (about +13% throughput for a `respond` site on 16 vCPUs) at the cost of more memory.
 * **`memory_limit`**: a soft memory cap; near it the collector runs earlier and more often. Set it whenever you raise `gc_percent` so memory cannot grow unbounded; keep it below the machine or container memory with headroom for other processes. Raising `gc_percent` without a limit logs a startup warning.
-* An explicitly set `GOGC` / `GOMEMLIMIT` environment variable takes precedence; the matching field is ignored with a warning.
+* A positive `gomaxprocs` (at most 1024) fixes the scheduler's parallelism for the process. Compare CPU per request and tail latency at the same throughput when choosing a value.
+* An explicitly set `GOMAXPROCS`, `GOGC`, or `GOMEMLIMIT` environment variable overrides the matching field and logs a warning.
 * Changing `runtime` requires a process restart; hot reload rejects the change.
 
 ---
@@ -591,11 +709,16 @@ stream_ip_restriction:
 mcp:
   enabled: false
   port: 8080
-  token: ""                      # SSE Bearer Token
-  public_url: ""                 # publicly reachable MCP URL when behind a reverse proxy
+  token: ""                      # admin token: full access, keep it for yourself
+  diagnose_token: ""             # diagnose token: read-only, give it to AI tools
+  public_url: ""                 # optional; only when a reverse proxy changes the path
 ```
 
-`public_url` is the externally reachable MCP URL when LiteGate sits behind a reverse proxy.
+- Both tokens are sent as `Authorization: Bearer <token>` and must differ.
+- `diagnose_token` can only call diagnostic tools (site diagnosis, recent requests and errors, certificate and tunnel status). It cannot read the full configuration, or save, delete, publish or reload it. When the gateway misbehaves, hand this token to your AI.
+- At least one token is required. With none configured, every MCP (SSE) connection is rejected.
+- For finer roles such as `configure`, use the `access_tokens` list; each entry has `token` and `permission` (`diagnose`, `configure` or `admin`).
+- Without `public_url`, clients connect directly to `http://<gateway>:<port>/sse`. Set it only when a reverse proxy changes the path (for example `/mcp/sse` externally).
 
 ---
 
@@ -701,6 +824,11 @@ streams_dir: "./streams"
 sticky_key: ""
 
 # OpenTelemetry distributed tracing (OTLP/HTTP)
+# Uses OTLP/HTTP JSON; receivers must return HTTP 200 and an application/json object ({} on success).
+# Transient network errors and 429/502/503/504 retry in the background: at most 3 attempts per batch within 10 seconds.
+# Honors Retry-After; partial success reports rejected spans and warnings without replaying the batch.
+# Permanent failures or exhausted budgets drop the batch. A full bounded queue drops spans without blocking requests.
+# Shutdown drains for up to 2 seconds. Delivery is not persisted or guaranteed.
 tracing:
   enabled: false
   endpoint: "http://127.0.0.1:4318" # OTLP/HTTP receiver address (/v1/traces is appended)
@@ -744,6 +872,7 @@ streams_dir: "./streams"
 mcp:
   enabled: true
   port: 8080
+  diagnose_token: "change-me"   # read-only diagnostics for AI tools
 
 dashboard:
   enabled: true
@@ -862,7 +991,8 @@ connect:
     peers:
       private:
         token_file: /etc/litegate/secrets/private-connect.token
-        allowed_domains: ["*.private.example.com"]
+        allowed_domains: ["*.private.example.com"]  # optional when the peer name is a DNS label; it always owns *.private.connect.internal (forward_only Streams only)
+        # referenced_by: ["a.example.com"]  # Optional: allow listed Cloud sites to reference this peer via connect://<hostname>
         max_sites: 200
         max_connections: 4096
         sessions: 2
@@ -885,6 +1015,46 @@ Cloud and Private normally use separate configurations and enable only their res
 
 Health probing does not publish anything unless one of the two registration switches is enabled. `dns_registration` writes one expiring LiteDNS KV record per passing domain and Cloud node; `service_registration` is optional for applications that still use the LiteMesh service-discovery SDK. The switches are independent and both default to `false`.
 
+### 19.1 Forward direct connections (P2P)
+
+When a Forward client reaches a Connect Stream (SSH, databases, SOCKS5, ...), the first connection always goes through the Cloud relay while a direct QUIC path to the Private node is negotiated in the background. Once it is up, new connections use the direct path; if it cannot be established, traffic simply stays on the relay. **P2P is enabled by default**; turning it off on any side (Cloud, peer, Forward site, Private, or Forward client) keeps that traffic on the relay:
+
+```yaml
+connect:
+  server:
+    p2p:
+      enabled: true                    # default true; false disables P2P coordination on this Cloud
+      reflector_address: ""            # default: share the websecure UDP port (HTTP/3); or a dedicated port such as ":3478"
+      public_reflector_address: ""     # reflector address that clients and Private nodes can actually reach, see below
+      grant_ttl: 5m                    # direct-path grant lifetime, 2m–30m; clients renew ahead of expiry
+    peers:
+      private:
+        allow_p2p: true                # default true; false forbids direct paths for this peer
+  client:
+    p2p:
+      enabled: true                    # default true; the Private node binds its UDP port on the first direct invite
+      listen_udp: ""                   # default: random port; when set, it is bound at startup and failure is fatal
+      advertise_lan: true              # advertise LAN addresses to the peer
+      advertise_ipv6: true             # advertise global IPv6 addresses
+      reflector_address: ""            # optional: override the reflector announced by Cloud
+```
+
+Disable it for a Forward site with `forward.p2p.enabled: false`; on a Forward client with `p2p.enabled: false`, `p2p.mode: relay_only`, or `--p2p=false`.
+
+**Reflector address**: to punch through NAT, both ends learn their public mapping from Cloud's UDP reflector. Without `public_reflector_address`, Cloud derives it from `reflector_address` (combined with `connect.server.hostname` when the address is a wildcard such as `:3478`), otherwise from `connect.server.hostname` and the websecure port, and announces it to Forward clients in the `X-Litegate-P2P-Reflector` handshake header. Set `public_reflector_address` explicitly when the derived address is unreachable:
+
+- `connect.server.hostname` resolves to a CDN or a TCP-only load balancer;
+- Cloud runs in a container whose published UDP port differs from the internal one;
+- the reflector listens on a private address reached through NAT.
+
+An unreachable reflector never breaks connectivity: direct paths are limited to LAN and IPv6, and everything else stays on the relay.
+
+**Notes**:
+
+- With P2P on, a client holding a Forward token learns the Private node's LAN and public addresses, and the Private node learns the client's. On a Cloud shared by tenants that do not trust each other, set `allow_p2p: false` or `forward.p2p.enabled: false` for them.
+- Direct paths are only negotiated for Connect Stream targets. When the target cannot use P2P or a side has it disabled, Cloud tells the client to retry after 10 minutes instead of probing continuously.
+- On desktops, the Forward client opens a UDP socket the first time it tries a direct path, so Windows or macOS may show a firewall prompt; declining it only keeps traffic on the relay.
+
 
 ## Custom access log templates
 
@@ -899,11 +1069,51 @@ log:
     template: '{client_ip} - [{timestamp}] "{method} {uri}" {status} {size_bytes} "{referer}" "{user_agent}" {cost_ms}'
 ```
 
-`template` formats access log stdout and files. Leave it empty to preserve existing output. Application logs still use `log.format`; webhooks and dashboard data remain structured. Rotation, asynchronous output and level filtering still apply.
+`template` formats access log stdout, files and webhooks consistently. Leave it empty to preserve existing output. Application logs still use `log.format`; dashboard data remains structured. Rotation, asynchronous output and level filtering still apply.
+
+Without a template, webhooks send the built-in JSON object array with `Content-Type: application/json`. JSON object templates also send JSON object arrays, with custom fields per record. Text templates send newline-delimited text with `Content-Type: text/plain; charset=utf-8`. `batch_size` and `interval` apply to all three modes. Existing text-template receivers expecting the old fixed JSON schema should switch to a JSON template or clear the template.
+
+### Custom JSON objects and batching
+
+A JSON object `template` is compiled at startup. Each record contains only the configured fields, with JSON escaping handled by LiteGate. Webhooks always send a standard JSON object array, even for a single record. Receivers parse JSON once and iterate over the objects.
+
+```yaml
+log:
+  access_log:
+    enabled: true
+    stdout: false
+    file_enabled: false
+    template: '{"timestamp":"{timestamp}","client_ip":"{client_ip}","method":"{method}","path":"{path}","status":{status},"size_bytes":{size_bytes},"cost_ms":{cost_ms},"trace_id":"{trace_id}","user_agent":"{user_agent}"}'
+    webhook:
+      enabled: true
+      url: http://log-service/access-log
+      batch_size: 100
+      interval: 1s
+```
+
+Complete `status`, `size_bytes`, `cost_ms` and `geo_asn` placeholders produce numbers, including quoted complete placeholders. Placeholders embedded in larger strings remain strings. Other fields produce strings; missing strings are empty, and JSON timestamps use RFC3339Nano. Nested objects, arrays and constants are supported; keys must be static. Stdout and files receive one JSON object per line. Text templates retain their existing behavior.
+
+A batch of 100 records is one POST containing 100 objects, rather than 100 POSTs or an array of encoded JSON strings. At low traffic, `interval` flushes partial batches. A single background dispatcher sends serially; bounded queues drop records when full instead of increasing concurrency without limit.
 
 Fields: `timestamp`, `client_ip`, `method`, `path`, `uri` (including the query), `host`, `status`, `size_bytes`, `cost_ms`, `upstream`, `route`, `site`, `trace_id`, `referer`, `user_agent`. Timestamps use the existing structured log timestamp; costs are milliseconds with fractional precision. Empty Referer and User-Agent values become `-`. Missing values become `-`. Newlines, control characters, quotes and backslashes in field values are escaped to prevent forged log lines. Templates must be single-line; unknown or malformed placeholders fail configuration validation. This uses LiteGate `{field}` syntax rather than Nginx `$variables`.
 
-Restart LiteGate after changing `log.access_log.template`. Only `log.level` is hot-reloadable among global log settings. MCP saves validate the configuration and request a reload, but a successful save does not mean startup-only settings are active. `litegate -init` includes an empty template and a custom template example in its generated configuration.
+Log settings, including the access log template and destinations, take effect on a successful configuration reload. A matching site and route selects its file. A site-only rule handles other routes on that site. Unmatched records use the default outputs.
+
+```yaml
+log:
+  access_log:
+    enabled: true
+    files:
+      - site: example.com
+        route: checkout
+        file: ./logs/checkout.log
+    client_ip: ip_mask
+    request_headers: {X-Request-ID: keep}
+    response_headers: {ETag: keep}
+    cookies: {session: redact}
+```
+
+Structured logs record the named headers and cookies using keep, redact or hash (SHA-256). For client_ip, ip_mask keeps the IPv4 /24 or IPv6 /48 prefix.
 
 ### Shared matchers and configuration fragments
 
@@ -928,3 +1138,162 @@ Third-party ECH DNS providers implement `plugin.HTTPSDNSProvider` and register t
 # SSH host certificates
 
 Docker SSH also supports matching `@cert-authority` entries in known_hosts. Host certificates retain strict CA, principal and revocation verification; untrusted certificates never bypass pinned-key verification.
+
+
+## GeoIP: local MMDB lookups and regional access control
+
+GeoIP supports HTTP and Stream access policies, access logs and scan-protection enrichment. Only MMDB files with GeoIP2/GeoLite2 Country or City schemas in the geographic slot, and GeoIP2/GeoLite2 ASN in the ASN slot, are accepted. Legacy DAT and arbitrary custom MMDB schemas are not supported. Available fields depend on the database and individual records.
+
+```yaml
+geoip:
+  enabled: true
+  database: /var/lib/litegate/geoip/GeoLite2-City.mmdb
+  asn_database: /var/lib/litegate/geoip/GeoLite2-ASN.mmdb
+  reload_interval: 5m
+log:
+  access_log:
+    enabled: true
+    geoip: true
+```
+
+Configure at least one source. Relative paths follow the process working directory; absolute paths are recommended. The reload interval defaults to `5m`; `0s` disables polling. Country to City upgrades can hot reload; City to Country downgrades require restart. Unchanged rejected downgrades are skipped until the files change. Startup and -t reject missing, incompatible or invalid databases; ordinary configuration reloads validate settings against the active service metadata. Sources update independently: a failed source keeps its previous reader while the other can update. A rejected geographic downgrade remains visible in status until repaired. The protected `/status/json` response includes a `geoip` section with database versions, check/load times and errors; `litegate_geoip_*` metrics provide lookup and reload observations.
+
+Existing named middleware syntax:
+
+```yaml
+site: admin.example.com
+middlewares:
+  regional-access:
+    type: geo_access
+    config:
+      allow_countries: CN
+      deny_asns: '64500' # Syntax example; replace with the intended ASN.
+      on_unknown: deny
+routes:
+  - match: {path_prefix: /}
+    use: [regional-access]
+    action: {type: respond, body: ok}
+```
+
+Settings are scalars with comma-separated values. Supported pairs are `allow_countries` / `deny_countries`, `allow_subdivisions` / `deny_subdivisions` (for example `CN-BJ`, requiring a City database), and `allow_asns` / `deny_asns`. Different fields within a group use AND; values within one field use OR. Deny is evaluated first. A configured allow group must match; a deny-only policy permits known nonmatches. Country codes are case-insensitive; ASNs are nonzero uint32 decimal numbers.
+
+Explicit `on_unknown: allow` or `deny` is required for missing records/fields, private or special-purpose addresses and lookup errors. A known false condition takes precedence over unknown within an AND group. An unknown deny group continues to allow: a definite allow nonmatch rejects the request; otherwise the result remains unknown and applies `on_unknown`. With only deny configured, an unknown result also applies `on_unknown`. Missing host service or required sources are configuration errors; missing service also fails closed at runtime.
+
+Client identity uses existing trusted Ingress/`real_ip.trusted_proxies` resolution. GeoIP never independently trusts incoming XFF. Policies and logs share the first request lookup, which decodes both configured sources under one read lock and retains copied results from that generation. Untrusted direct connections cache results by database generation; trusted proxy identities remain request-scoped. Requests without consumers do not attach lookup state.
+
+`log.access_log.geoip: true` adds `geo_country`, `geo_subdivision`, `geo_asn` and `geo_status` under `request` in structured logs. Text templates accept `{geo_country}`, `{geo_subdivision}`, `{geo_asn}`, `{geo_status}` and trigger lookups without the additional log switch. These fields require globally enabled GeoIP.
+
+Operators supply licensed databases and updates; write a temporary file and replace the destination instead of writing partial updates. Deploy the set while stopped if strict cross-file version coordination is required. Each file is limited to 512 MiB. Immutable in-memory copies permit file replacement on Windows; updates temporarily require both old and new sets plus verification time. Requests never call an external GeoIP service.
+
+GeoIP describes the network exit location and is affected by proxies/VPNs. L7 country/ASN routing matchers are supported. Geographic request-header injection and geographic rate limits are not implemented. Stream policies and scan enrichment are described below.
+
+## 9. L4 Stream and scan protection
+
+Streams inline the same policy keys and share the global GeoIP sources:
+
+```yaml
+name: regional-tcp
+protocol: tcp
+port: 15432
+enabled: true
+upstream: 127.0.0.1:5432
+geo_access:
+  allow_countries: CN
+  deny_asns: '64500'
+  on_unknown: deny
+```
+
+TCP and SOCKS5 check once after the IP ACL and before handshake or backend dialing. UDP checks on session creation, never per packet in an established session. Denied UDP source IPs are cached for 30 seconds, with at most 4096 entries per listener; a database generation change invalidates cached decisions. UDP plugins have no proxy sessions and cache source-IP admission decisions for 30 seconds, also bounded to 4096 entries. Policy edits use existing Stream reloads and do not retroactively terminate TCP/SOCKS5 connections. Streams currently inline policies rather than referencing HTTP named middleware.
+
+Scan protection can add a small risk bonus for selected ASNs:
+
+```yaml
+scan_protection:
+  enabled: true
+  geo_asn_scores:
+    64500: 5
+```
+
+Replace the example ASN. This requires globally enabled GeoIP and an ASN database. ASNs must be nonzero, and each bonus must be 1–10. Lookups and bonuses occur only while recording existing suspicious activity, at most once per IP per observation window. GeoIP never sets StrongSignal and cannot independently cause a ban. Normal ingress checks inspect existing IP state without querying the databases. Recorded probe events include available `country` and `asn` fields.
+
+The app owns one Service shared by HTTP policies, logs, scan protection and L4. HTTP requests without consumers do not attach lookup state. Untrusted direct connections share lazy results invalidated by database generation; trusted proxies retain per-request identity and results. Startup fully verifies sources once; `-t` shares a separate read-only validation snapshot. Ordinary configuration reloads do not reread or Verify entire databases.
+
+Database hot updates do not re-evaluate established TCP/SOCKS5 connections or UDP sessions. Direct SNI connections retain the peer address. Streams dispatched through Forward/Connect use the supplied connection RemoteAddr, exactly as IP ACLs do. The protocol layer may construct this logical client address from validated source metadata; GeoIP does not separately parse tunnel HTTP forwarding headers. Confirm that this address represents the real client before deployment. Private, loopback or unknown tunnel addresses are rejected with on_unknown: deny.
+
+## 10. L7 upstream routing by country or ASN
+
+Use `GeoCountry("CN")` or `GeoASN("13335")` inside `match.rule`. Multiple string arguments use OR, for example `GeoCountry("CN", "HK")`. Country codes are case-insensitive. ASNs are nonzero uint32 decimal strings without the `AS` prefix. Combine these predicates with paths, methods and `ClientIP()` using existing rule operators and route priorities.
+
+```yaml
+site: regional.example.com
+routes:
+  - name: mainland
+    priority: 200
+    match:
+      rule: 'GeoCountry("CN")'
+    proxy: http://127.0.0.1:9001
+  - name: selected-asn
+    priority: 100
+    match:
+      rule: 'GeoASN("13335")'
+    proxy: http://127.0.0.1:9002
+/:
+  proxy: http://127.0.0.1:9003
+```
+
+Replace the example backends with real services. CN takes priority and selects 9001; remaining requests with known ASN 13335 select 9002; other and unknown clients select 9003. Enable global GeoIP. Country rules require `geoip.database`; ASN rules require `geoip.asn_database`. Missing sources fail configuration validation. Startup and `-t` still fully verify database files.
+
+Routing predicates do not reject requests and have no `on_unknown` setting. Nonpublic/invalid addresses, missing records or fields, and unavailable lookups are unknown. A geographic predicate does not match an unknown result, and `!GeoCountry("CN")` also remains unknown rather than identifying an overseas client. Known false wins in AND; known true wins in OR. Thus `Path("/health") || GeoCountry("CN")` can match through its independent path condition. Configure an explicit fallback route rather than using negation as a fallback.
+
+Country and ASN predicates and all candidate routes share the first lazy result for one routing decision; a concurrent reload cannot mix generations during selection. Put cheap conditions first, for example `PathPrefix("/api") && GeoCountry("CN")`, to avoid lookups on short-circuited branches. Requests without geographic routing, logging or access-policy consumers do not attach lookup state.
+
+`ClientIP()` now prefers the resolved ingress client identity, matching GeoIP behavior. Without ingress metadata it falls back to the connection address and never independently trusts XFF. Configure `real_ip.trusted_proxies` for CDN/LB deployments. Dashboard routing explanations also support these rules through their `client_ip` input.
+
+`geo_access` remains separate access control: a rejection does not try the next route. Remove a site-wide CN-only access policy if overseas clients should reach another backend. Geographic upstream routing is L7 only; L4 continues to use connection admission policies.
+
+When a URL serves different content by geography, disable CDN caching for that path or have the backend set `Cache-Control: private`. LiteGate does not automatically add a geography-aware `Vary` header; a shared cache can otherwise serve one region’s response to another. MCP `lookup_route` accepts `client_ip` to simulate geographic routing; without it the tool reports that the result depends on GeoIP.
+
+
+## Remote certificate service
+
+`certificate_service` enables site-independent single-hostname CSR issuance and renewal for cross-network devices, including LiteDNS. See `examples/certificate-service.yaml`. Clients initiate HTTPS long polls; private keys stay local. The management endpoint requires a separately provisioned TLS identity (or loopback behind a secured HTTPS proxy), per-client tokens/scopes and a persistent single-process state file. Configuration changes require restart.
+
+API: `GET /v1/certificates` lists authorized resources; `POST /v1/certificates` accepts a single-domain CSR. Devices retain private keys and need no public inbound 80/443 ports. DNS-01 requires publicly verifiable DNS records under a controlled domain. Clients must install certificates and enable TLS for each service. See `examples/certificate-service.yaml` and `docs/zh-cn/user/06-certificates/certificate-service-api.md`. Configuration and authorization changes require restart.
+
+Certificate service requires DNS-01 ACME and rejects `auto_cert.issuer` plugins. Startup validates each client domain scope against actual DNS provider routing (wildcard scopes use a representative hostname). Private ACME CAs must support DNS-01 and be trusted by clients. Failed issuance starts with a 5-minute exponential backoff and respects later CA Retry-After deadlines.
+
+
+## Global error pages (error_pages)
+
+Top-level `error_pages` intercepts and replaces gateway-wide 4xx/5xx error responses, covering router ingress rejections (`403`, `421`, `429`, etc.), unmatched host `404` responses, and site or route errors not handled more specifically. Site-level `error_pages` takes precedence over global entries, and a route-level `error_pages` list replaces inherited rules (`[]` disables interception).
+
+Each entry specifies `status` (`400`–`599`), an optional `match` rule DSL expression (including `GeoCountry` / `GeoASN` when global `geoip` is enabled), exactly one of `template` or `body`, and an optional `content_type`. Dispatching to an internal route (`route: '@...'`) requires a site and is rejected in global `config.yaml`.
+
+Templates are read and compiled when the configuration loads (`html/template` by default; `text/template` with a `json` helper and JSON validity check for `application/json` or `+json`, exposing `.Status`, `.StatusText`, `.Path`, `.Host`, `.Time`, `.RequestID`, `.TraceID`, `.Route`, and `.Error`). Editing a template file requires a configuration reload; invalid templates fail validation and keep the active configuration.
+
+```yaml
+# config.yaml: applies to ingress rejections and unhandled fallback errors; route is site-only
+error_pages:
+  - status: [403, 421, 429]
+    match: 'GeoCountry("CN")'
+    content_type: application/json
+    template: ./templates/errors/blocked.json
+  - status: [404, 502, 503]
+    template: ./templates/errors/site-error.html
+```
+
+## Cluster TLS and encrypted storage
+
+Custom TLS HTTP entrypoints can enable `http3: true`. Allow UDP on the entrypoint's TCP port. This requires a QUIC-enabled build and an IP listener without inbound PROXY protocol or TCP routes.
+
+Set `tls.shared_session_tickets: true` to share daily ticket keys across nodes using automatic certificates, the same Consul or LiteMesh certificate store and the same storage_secret. Restart to enable it. Resumption is scoped to the entrypoint, SNI and leaf certificate. Client-authenticated TLS uses a fresh handshake.
+
+Nodes read both encrypted formats and default to writing LG_ENC_001. Once every reader supports v2, set the environment variable `LITEGATE_STORAGE_WRITE_VERSION=2` to write LG_ENC_002. Switching back affects subsequent writes only.
+
+HTTP upstream client defaults, buffer size, transport shard count and response-header timeout are applied on reload. New requests select the new transport configuration. Certificate renewal settings (renew_days and check_interval) and the static domains list can also reload. A legacy single DNS provider built from the static list requires a restart to change that list. Changes to the issuer, account or storage still require a restart.
+
+GeoIP can enable lookup, replace verified database files and change its polling interval on reload. A failed validation keeps the previous readers active. Removing an active geographic or ASN source, including downgrading City to Country, requires a restart.
+
+With Consul or LiteMesh certificate storage, nodes share signed OCSP responses. A node verifies the issuer and leaf before reusing a response and schedules refresh after half of its signed validity period has elapsed. A verified revocation starts a replacement order for a configured managed certificate group whose stored leaf still matches.
+
+ECH publishers apply domain-list changes on their next reconciliation after configuration reload. Changing the public name, DNS provider or key store requires a restart.

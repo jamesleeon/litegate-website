@@ -209,7 +209,7 @@ If you write your own cache, write a negative marker with a short TTL (1–3 s) 
 
 ### 3. Using `Selector` (hard boundary) and `Meta` (soft preference) correctly
 * **`Discovery.Selector.Match` (hard boundary)**: for multi-tenant database sharding and physical data-center isolation (such as `{"cluster": "tenant-a-dedicated"}`). **If the target cluster has no available instance, the gateway returns 503 and never degrades to another cluster.**
-* **`Discovery.Selector.Meta` (soft preference)**: for canary releases (such as `{"version": "v2"}`). **If all `v2` instances are down or undeployed, the gateway falls back to the default pool under the same Selector**, keeping the business available.
+* **`Discovery.Selector.Meta` (soft preference)**: for canary releases (such as `{"version": "v2"}`). **If all `v2` instances are down or undeployed, the gateway falls back to the complete eligible pool under the same Selector (possibly including other versions)**, keeping the business available.
 
 ---
 

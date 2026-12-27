@@ -18,7 +18,7 @@ Developers often ask why LiteGate doesn't use Go's official `plugin` shared libr
 | **Operations and delivery** | ❌ Ship a set of `.so` files alongside, with risks of environment pollution and missing libraries | ✅ **Single static binary**: copy and run, fits standard container delivery |
 
 > [!NOTE]
-> For a few special governance cases (such as lightweight rule scripts), LiteGate also offers a restricted WASM ABI option (see [IDS WASM](../../ids-wasm-plugin-guide.md)); the general data path uses compile-time static registration.
+> LiteGate also loads single-file JavaScript plugins at runtime (DNS, discovery, exporters, HTTP actions, middleware, IDS and more). See the [JavaScript plugin development guide](js-development.md); check scripts with `litegate plugins validate-js <script.js>`.
 
 ### 2. Two contract layers
 

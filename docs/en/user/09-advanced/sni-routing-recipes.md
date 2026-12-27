@@ -256,3 +256,7 @@ Routes generated from Stream `hostnames` take part in steps 4 and 5. For the sam
 - [Stream configuration reference](../03-configuration/stream-config.md)
 - [Auto-Cert](../06-certificates/auto-cert.md)
 - [Forward and Connect overview](forward-and-connect.md)
+
+### Direct TCP proxy connection limits
+
+Routes using `handle.proxy` share a limit of 2048 concurrent connections per entrypoint, including upstream dials, with at most 64 connections per source IP. Connections without an IP (Unix sockets) share one 64-connection bucket. Excess connections are closed. Tunnels close after 10 minutes without traffic in either direction; continuous one-way traffic keeps them alive. To configure `max_sessions` or `idle_timeout`, use `handle.stream` and set those options on the Stream.

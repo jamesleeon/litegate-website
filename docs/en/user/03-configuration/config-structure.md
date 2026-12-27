@@ -306,7 +306,7 @@ When several routes match, the winner is decided in this order:
 
 `priority` is rarely needed; the specificity of the path gives the right result. Use it only when paths are identical, routes differ by `method` / `header`, and you want an explicit order.
 
-**Note:** a route produced by service tags with a higher `priority` or a more specific path can override a site-file route on the same domain (for example by declaring `/login`). Only trusted services should be allowed to register in service discovery.
+**Note:** by default service tags cannot take over a path declared by a site file for the same domain: a higher `priority` or a more specific path is ignored and reported in the Dashboard. A `/` without access control is the exception; tags may add more specific paths such as `/api` or `/login` beside it. To allow takeover, set `allow_tag_override: true` in the site file. Even so, only trusted services should be allowed to register in service discovery.
 
 ---
 

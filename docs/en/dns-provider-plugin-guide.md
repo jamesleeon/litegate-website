@@ -2,19 +2,19 @@
 
 New to provider integration? Start with [Add a DNS provider](user/06-certificates/dns-providers.md) for choosing, building, configuring and verifying a libdns provider.
 
-Default builds include Alibaba Cloud (`aliyun`), Tencent Cloud (`tencent` / `tencentcloud`), and Cloudflare (`cloudflare`). Built-in providers are lightweight hand-written HTTP clients with **no vendor SDKs**; lego is used only as the ACME protocol engine. Compile Huawei Cloud, Route 53 and other providers into **your own build** on demand, without growing the official binary:
+Default builds include Alibaba Cloud (`aliyun`), Tencent Cloud (`tencent` / `tencentcloud`), and Cloudflare (`cloudflare`). Built-in providers are lightweight hand-written HTTP clients with **no vendor SDKs**; ACME is implemented by the built-in native engine (`pkg/acme`), without lego. Compile Huawei Cloud, Route 53 and other providers into **your own build** on demand, without growing the official binary:
 
 ```bash
 litegate build --dns huaweicloud --dns route53 -o litegate-custom
 ```
 
-`--dns` uses the [libdns](https://github.com/libdns/libdns) ecosystem: no code to write, and you get DNS-01, DDNS and ECH HTTPS records (see Shortcut 1 below). Built-in names (`aliyun`, `tencent`, `tencentcloud`, `cloudflare`) are reserved.
+`--dns` uses the [libdns](https://github.com/libdns/libdns) ecosystem: no code to write, and you get DNS-01, DDNS and ECH HTTPS records (see Shortcut below). Built-in names (`aliyun`, `tencent`, `tencentcloud`, `cloudflare`) are reserved.
 
 ## ECH extension boundary
 
 LiteGate owns ECH keys, TLS installation, rotation, retention, encrypted file/KV state, Consul/LiteMesh synchronization, publisher leases, group selection and retries. A DNS plugin only reads and writes provider HTTPS (type 65) records. It does not implement KV or receive ECH private keys/storage secrets.
 
-Implement plugin.HTTPSDNSProvider (GetName and PublishHTTPS(ctx, name, value, owned)) and register via RegisterDNSProviderV2 with DNSCapabilityHTTPS (`https_records`). The capability is independent of DDNS: Sync is not required. Add CertDNSProviderV2/cert_dns01 only if the same plugin also performs certificate DNS-01 challenges; otherwise arrange a covering certificate provider. A libdns provider compiled in with `--dns` supports HTTPS records automatically when it implements `RecordGetter`; the lego example bridge does not.
+Implement plugin.HTTPSDNSProvider (GetName and PublishHTTPS(ctx, name, value, owned)) and register via RegisterDNSProviderV2 with DNSCapabilityHTTPS (`https_records`). The capability is independent of DDNS: Sync is not required. Add CertDNSProviderV2/cert_dns01 only if the same plugin also performs certificate DNS-01 challenges; otherwise arrange a covering certificate provider. A libdns provider compiled in with `--dns` supports HTTPS records automatically when it implements `RecordGetter`.
 
 For an HTTPS-only plugin, `domains` selects ECH publication scope. LiteGate removes these selectors only in the certificate runtime copy, preserving the saved configuration. Configure a separate certificate-capable provider covering the public name and websites, such as a Cloudflare provider with `domains: ["*.example.com"]`. Both providers must operate on the appropriate authoritative zone: the record plugin manages HTTPS records, and the certificate provider manages ACME TXT records. The record plugin must be registered and compiled into the binary.
 
@@ -24,7 +24,7 @@ name is the hidden DNS owner. value is a public presentation-format record such 
 
 Compile with `litegate build --with your-module/mydns -o litegate`. Set dns_providers[].type to the registration name and ech.dns_provider to that configured entry's name. ECH storage/KV remains a core configuration, not a plugin responsibility. Missing capability declarations or implementations fail validation/startup.
 
-See the [compilable memory provider](../../examples/plugins/dns/memory/memory.go) for ownership checks, update and withdrawal. It is an in-memory demonstration, not a production authoritative DNS writer. See the [ECH deployment/client guide](user/06-certificates/ech.md).
+See the compilable memory provider (`examples/plugins/dns/memory/memory.go`) for ownership checks, update and withdrawal. It is an in-memory demonstration, not a production authoritative DNS writer. See the [ECH deployment/client guide](user/06-certificates/ech.md).
 
 > This guide shows you how to write a custom **DNS Provider** plugin for LiteGate, taking over two responsibilities: the **DNS-01 challenge for ACME certificate issuance** (adding/removing TXT records) and **Dynamic DNS (DDNS) synchronization** (writing the host's IP to A/AAAA records).
 >
@@ -43,7 +43,7 @@ LiteGate models DNS operations as a **named Provider**. Your plugin registers a 
 | Capability | Interface | What it does | When it's called |
 |---|---|---|---|
 | **Certificate DNS-01** (read/write TXT) | `plugin.CertDNSProvider` | Add/remove the `_acme-challenge` TXT record during ACME challenges | On certificate issuance / renewal |
-| **DDNS sync** (write A/AAAA) | `plugin.DDNSProvider` | Sync the latest IP to the domain's A / AAAA record | On DDNS periodic sync / IP change |
+| **DDNS sync** (write A/AAAA) | `plugin.DDNSProvider` | Point loaded sites' hostnames at this node's IP so HTTP-based issuance needs no manual record; append only this node's address and keep other nodes' | On site load/hot reload, re-checked every 5 minutes |
 
 Both build on a **marker interface** `plugin.DNSProvider` (which only has `GetName()`). **A cert-only plugin implements just `CertDNSProvider`; a DDNS-only plugin implements just `DDNSProvider`; one that needs both implements both.** The core asserts the capability at the point of use: if the required capability is missing, it returns a clear error there — it never silently fails mid-flight.
 
@@ -78,7 +78,7 @@ type DDNSProvider interface {
 Plus three **optional interfaces** (effective only when implemented; the core probes them with type assertions):
 
 ```go
-// Customize DNS-01 propagation waiting (otherwise lego's default authoritative-NS polling is used)
+// Customize DNS-01 propagation waiting (otherwise the selected ACME engine performs its default propagation checks)
 type DNSPropagationChecker interface {
 	WaitForPropagation(ctx context.Context, domain, value string) error
 }
@@ -130,7 +130,7 @@ type DNSProviderFactoryWithDependencies func(config map[string]string, deps *Dep
 
 ## 3. Writing a DNS Provider plugin
 
-### Shortcut 1: `litegate build --dns` (recommended, no code)
+### Shortcut: `litegate build --dns` (recommended, no code)
 
 [libdns](https://github.com/libdns) offers one interface for 80+ DNS providers (Huawei Cloud, Alibaba alidns, DNSPod, Route 53, GoDaddy, Porkbun, ...), each in its own small module. LiteGate's [`pkg/plugin/libdnsx`](../../pkg/plugin/libdnsx) adapts all of them into DNS plugins, and `litegate build` generates the registration code for you:
 
@@ -167,16 +167,12 @@ Adaptation rules:
 | plus `RecordGetter` | also `ddns` (append/withdraw A/AAAA) and `https_records` (ECH) |
 
 - String values are converted to the field type (numbers, booleans; `time.Duration` as `90s` or seconds; `[]string` comma-separated; other complex types as inline JSON). **Unknown keys are rejected**, so `litegate -t` catches typos.
-- Reserved keys are handled by LiteGate and never reach the provider: `zone` (hosted zone, SOA lookup by default), `ttl`, `timeout` (propagation timeout, default 2m), `polling_interval` (default 10s). The host-level keys `secret_token`, `propagation_wait`, `skip_propagation_check`, `disable_complete_propagation` and `recursive_nameservers` keep working and are not passed on either.
+- Reserved keys are handled by LiteGate and never reach the provider: `zone` (hosted zone, SOA lookup by default), `ttl`, `timeout` (propagation timeout, default 2m), `polling_interval` (default 10s). The host-level keys `secret_token`, `propagation_wait`, `skip_propagation_check`, `disable_complete_propagation`, `recursive_nameservers` and `dns_transport` keep working and are not passed on either.
 - Only Append/Delete are used, **never `SetRecords`**: it replaces a whole RRset and would drop addresses or parallel challenge values owned by other nodes.
 - Only provider releases targeting the **libdns v1 API** are accepted. libdns kept its module path for v1, so older providers are detected before compiling, with a clear message.
 - Only the provider itself is added (Huawei Cloud is about +200KB); a provider wrapping a vendor SDK only grows your own build. `litegate plugins list` shows the compiled-in providers and their module versions.
 
-### Shortcut 2: reuse a lego provider (example, DNS-01 only)
-
-When a provider exists only in [lego](https://go-acme.github.io/lego/dns/) and not in libdns, follow [examples/plugins/dns/legodns](../../examples/plugins/dns/legodns) (bridge) and [examples/plugins/dns/vegadns](../../examples/plugins/dns/vegadns) (usage) and copy the bridge into your own plugin module. It is an example, not a supported LiteGate API, and covers DNS-01 only.
-
-When neither ecosystem has your provider, or you need finer control, implement the interfaces directly as below.
+When libdns has no provider for your DNS host, or you need finer control, implement the interfaces directly as below. The built-in Alibaba Cloud, Tencent Cloud and Cloudflare providers (`internal/ddns`) are SDK-free references; examples/plugins/dns/memory (`examples/plugins/dns/memory`) is the minimal example.
 
 ### Step 1: Implement the interfaces + register
 
@@ -276,11 +272,11 @@ auto_cert:
 
 ### 4.1 Custom propagation wait / timeout (certificate DNS-01)
 
-Default behavior: lego polls the authoritative NS to confirm the TXT record has propagated before letting the CA validate; the default total is 2 minutes with a 10-second interval. You can intervene in two ways:
+Default behavior: native polls every authoritative nameserver of the zone (recursive resolvers instead when `disable_complete_propagation` is set) to confirm the TXT record has propagated before letting the CA validate; the default total is 2 minutes with a 10-second interval. You can intervene in two ways:
 
-- **Config-level** (no code): set `propagation_wait: "60s"`, `skip_propagation_check: "true"`, `disable_complete_propagation: "true"`, or `recursive_nameservers: "1.1.1.1,8.8.8.8"` in `config` (parsed by `buildDNSChallengeOptions` in [internal/cert/interface.go](../../internal/cert/interface.go)).
+- **Config-level** (no code): set `propagation_wait: "60s"`, `skip_propagation_check: "true"`, `disable_complete_propagation: "true"`, `recursive_nameservers: "1.1.1.1,8.8.8.8"`, or `dns_transport: "tcp"` in `config` (parsed by `parseDNSPropagation` in [internal/cert/engine.go](../../internal/cert/engine.go)).
 - **Context**: every method receives the ACME order's context; it is cancelled on shutdown or when this node loses the cluster certificate lock, so pass it to your SDK's HTTP calls. Cleanup runs with a context that is not cancelled with the order, so TXT records are still removed.
-- **Resolvers**: `auto_cert.propagation_dns` is process-wide (lego v5 shares one resolver set); a provider's `recursive_nameservers` is checked by LiteGate for that provider only.
+- **Resolvers**: `auto_cert.propagation_dns` and `auto_cert.dns_transport` are defaults for providers that set no `recursive_nameservers` / `dns_transport`. The ACME engine builds a resolver per provider, so a provider's own settings apply to its CNAME/zone lookups and propagation checks.
 - **Code-level**: implement `DNSPropagationChecker` to fully take over the waiting logic; implement `DNSOptionalTimeout` to change the total/interval.
 
 ```go
@@ -337,7 +333,7 @@ litegate build --with your-module/mydns@v1.2.3 -o litegate
 litegate build --with your-module/mydns=../your-module -o litegate
 ```
 
-The right-hand side of a local replacement is the directory containing the plugin's `go.mod`. See [examples/plugin-template](../../examples/plugin-template) for a copyable starter and [examples/plugins/dns/memory](../../examples/plugins/dns/memory) for a compilable DNS Provider V2 example. The in-memory provider is for learning and tests only; it does not change authoritative DNS.
+The right-hand side of a local replacement is the directory containing the plugin's `go.mod`. See examples/plugin-template (`examples/plugin-template`) for a copyable starter and examples/plugins/dns/memory (`examples/plugins/dns/memory`) for a compilable DNS Provider V2 example. The in-memory provider is for learning and tests only; it does not change authoritative DNS.
 
 > You can also develop in-tree in this repo (put the package in the repo and blank-import it in [cmd/litegate/plugins.go](../../cmd/litegate/plugins.go)), but **a standalone repo + user-owned main is the recommended approach**.
 
@@ -353,7 +349,7 @@ The right-hand side of a local replacement is the directory containing the plugi
 
 4. **Honor `ctx` cancellation.** The `ctx` passed to `AddTXTRecord` / `DeleteTXTRecord` / `Sync` is canceled on gateway shutdown or challenge timeout — pass it to your HTTP calls, don't use `context.Background()`, or you'll hang/leak on shutdown.
 
-5. **`AddTXTRecord`'s `domain` is the base domain.** lego passes in the domain being issued (e.g. `example.com`); you operate on the `_acme-challenge.<domain>` TXT record with value `keyAuth`. On delete, clean up precisely by value to avoid removing TXT records from concurrent challenges.
+5. **`AddTXTRecord`'s `domain` is the base domain.** LiteGate passes in the domain being issued (e.g. `example.com`); you operate on the `_acme-challenge.<domain>` TXT record with value `keyAuth`. On delete, clean up precisely by value to avoid removing TXT records from concurrent challenges.
 
 6. **The DDNS periodic task only calls `Sync`.** The periodic sync driven by `auto_cert.dns_providers[].ddns` only calls `DDNSProvider.Sync(ctx, domain, ip)`, with the record type determined by whether `ip` is IPv4/IPv6 — implementing `DNSSyncRecordRouter` on this path will **not** be called. `DNSSyncRecordRouter.SyncRecord` (with the ready-made `recordType`) applies only to the cert-manager record-sync path (see §4.2).
 
@@ -375,7 +371,7 @@ Certificate issuance/renewal (a domain matches dns_providers[].domains)
   └─ cert.GetCertProvider(type, config)
        ├─ Hit in the built-in registry? → use built-in
        └─ Otherwise → public registry factory(config, deps) → assert CertDNSProvider → adapt to internal CertProvider
-            └─ lego calls AddTXTRecord → wait for propagation → CA validates → DeleteTXTRecord
+            └─ ACME engine calls PresentDNS01/AddTXTRecord → wait for propagation → CA validates → CleanupDNS01/DeleteTXTRecord
 DDNS periodic sync (ddns.enabled, periodic / IP change)
   └─ ddns.NewProvider(type, config) → assert DDNSProvider → Sync(ctx, domain, ip)
 Cert-manager record sync (e.g. service-host auto sync, SyncRecordWithProvider)
@@ -391,7 +387,7 @@ Cert-manager record sync (e.g. service-host auto sync, SyncRecordWithProvider)
 
 | I want to… | How |
 |---|---|
-| Use an existing provider (Huawei Cloud, Route 53, ...) | `litegate build --dns <name>`, no code; see Shortcut 1 |
+| Use an existing provider (Huawei Cloud, Route 53, ...) | `litegate build --dns <name>`, no code; see Shortcut |
 | Add certificate issuance for a new DNS service | Implement `plugin.CertDNSProvider`, register with `plugin.RegisterDNSProvider` or `plugin.RegisterDNSProviderWithDependencies`, configure `dns_providers[].type` + `domains` |
 | Add DDNS for a new DNS service | Implement `plugin.DDNSProvider`, register with `plugin.RegisterDNSProvider` or `plugin.RegisterDNSProviderWithDependencies`, configure `dns_providers[].ddns` |
 | Support both certificates + DDNS | One provider implements both interface groups |

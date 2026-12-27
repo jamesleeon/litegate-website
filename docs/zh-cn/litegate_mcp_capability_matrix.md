@@ -1,43 +1,19 @@
 # LiteGate MCP 能力表
 
+## 诊断证据与验证边界
+
+- 运行状态、最近请求及错误来自所连接的网关实例，并标明 PID。空记录不代表线上没有流量或错误；请先用 `test_connection` 确认实例。
+- `get_recent_requests` 返回 JSON，包含 Trace ID、有限的 IDS 决策、发现与回退、上游尝试及响应回调结果。可选 `trace_id` 先在保留窗口中筛选，再应用 `limit`（最多 100 条）；不提供历史日志全文搜索。插件放行不代表后端或客户端响应成功。
+- `save_gateway_config` 会从原文件保留现有敏感映射字段中的 `***`。列表中的脱敏凭据或找不到原字段时拒绝保存，需要提供真实值或环境变量引用，避免按列表位置误配凭据。
+- 保存或删除只在存在回调时请求重载，不确认生效；应检查运行配置并发起真实请求。仅启动时生效的全局设置仍需重启。
+- `verify_stream` 只探测 TCP 连通性，不证明端口所属进程或转发成功。UDP 需协议级请求与响应才能验证；多后端池、SNI 选路及 SOCKS5 握手未被测试。
+- `verify_site` 通过正常 DNS 发起一次 GET，可能访问其他节点。`lookup_route` 为模拟，不执行 IDS、认证、入口插件、实际实例选择或重试；有缓存快照时会列出每个实例是否为候选及排除原因。
+
 LiteGate 内置 MCP（Model Context Protocol）服务端，让 AI 助手直接读取配置、生成并校验站点、保存重载、发布回滚以及排障。本文列出当前暴露的全部工具。
 
 ## 接入方式
 
-LiteGate 提供两种接入方式，工具列表相同，区别在于 AI 连接的是哪个进程：
-
-| | stdio | SSE |
-|---|---|---|
-| 启动方式 | AI 客户端执行 `litegate mcp -config <路径>` 拉起一个独立进程 | 运行中的网关在 `mcp.port` 上提供 `/sse` 端点 |
-| 适合 | 本机编写、校验、保存配置 | 管理一台正在运行的网关、远程排障 |
-| 配置读写、校验、建站、发布回滚 | 可用 | 可用 |
-| 运行时诊断（`get_recent_requests`、`get_recent_errors`、`get_gateway_status`、`list_active_tunnels`、`get_connect_status` 等） | 只反映 MCP 进程自身，看不到网关流量 | 反映正在运行的网关 |
-| 保存后生效 | 写入文件，由正在运行的网关热加载 | 写入文件并重载当前网关 |
-
-### stdio：本机 AI 客户端
-
-日志全部写到 stderr，stdout 只承载 JSON-RPC。`config.yaml` 不存在时会生成默认配置和目录。
-
-`sites_dir`、`streams_dir`、`certs_dir` 等相对路径按**进程工作目录**解析，而 AI 客户端拉起进程时的工作目录通常不是 `config.yaml` 所在目录。请在 `config.yaml` 中把这些目录写成绝对路径，或让客户端在配置目录中启动 LiteGate。
-
-Claude Code：
-
-```bash
-claude mcp add litegate -- litegate mcp -config /etc/litegate/config.yaml
-```
-
-Cursor（`.cursor/mcp.json`）、Claude Desktop 等使用 JSON 配置的客户端：
-
-```json
-{
-  "mcpServers": {
-    "litegate": {
-      "command": "litegate",
-      "args": ["mcp", "-config", "/etc/litegate/config.yaml"]
-    }
-  }
-}
-```
+LiteGate 仅支持连接运行中网关的 SSE 入口，配置管理与运行时诊断使用同一个实例。可直连 `mcp.port` 上的 `/sse`，也可通过网关自身的 `/mcp/sse` 路由接入。
 
 ### SSE：连接正在运行的网关
 
@@ -51,7 +27,9 @@ mcp:
   public_url: ""                        # 经反向代理暴露时填写公开地址，例如 https://ops.example.com/mcp
 ```
 
-`token` 为空时不做鉴权，请始终设置。生成随机值可用 `litegate -secret`。
+至少配置一个 `token`、`diagnose_token` 或 `access_tokens`；没有凭据时所有连接都会被拒绝。给 AI 排障建议使用只读 `diagnose_token`。生成随机值可用 `litegate -secret`。
+
+修改 `enabled` 或 `port` 时，会先准备新监听器再关闭旧监听器；端口冲突会拒绝重载。在同一端口保持监听的情况下修改 `public_url` 需要重启，热加载会明确拒绝。
 
 Claude Code：
 
@@ -86,9 +64,6 @@ MCP 工具可以修改、删除配置和写入令牌文件。SSE 端口只在本
 
 AI 会按下文「典型闭环」调用工具：先读配置说明，生成配置后用 `validate_*` 校验、`preview_config_change` 预览差异，再保存并用 `verify_site` 验证。
 
-### Litemesh MCP 代理
-
-启用 Litemesh 后，LiteGate 会发现 Litemesh 中注册的 MCP 服务，把它们的工具和资源一并代理出来，AI 客户端只需连接 LiteGate 一个入口。
 
 ## 能力矩阵
 
@@ -162,6 +137,7 @@ AI 会按下文「典型闭环」调用工具：先读配置说明，生成配�
 | 运行诊断 | `get_goroutine_profile` | 完整 goroutine 栈，用于排查泄漏 |
 | 运行诊断 | `list_plugins` | 列出编入二进制的插件，等同 `litegate plugins list` |
 | 证书 | `request_certificate` | 立即为域名直接走 ACME 申请证书（手动管理用） |
+| 证书 | `replace_and_revoke_certificate` | 管理员：替代证书生效后，按 SHA-256 指纹撤销旧证书 |
 | 证书 | `inspect_on_demand_tls` | 查看 On-Demand TLS 配置与已映射域名 |
 | Connect/Forward | `get_connect_status` | Connect 隧道状态：Peer、在线、会话、域名归属与冲突 |
 | Connect/Forward | `generate_connect_token` | 生成 Connect Peer 令牌并以 0600 权限落盘，不覆盖已有文件 |

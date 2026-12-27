@@ -1,7 +1,7 @@
 # IDS 配方
 
-> 端到端可抄的场景。契约见 [IDS Provider 开发与上线](ids-provider-plugin-guide.md)，选型见 [Go vs WASM 选型](ids-go-vs-wasm.md)。
-> 以下 Provider 逻辑均写在 `Evaluate` 内，注册与工程结构见 [Go 开发指南](ids-provider-plugin-guide.md) / [WASM 开发指南](ids-wasm-plugin-guide.md)。
+> 端到端可抄的场景。契约见 [IDS Provider 开发与上线](ids-provider-plugin-guide.md)。
+> 以下 Provider 逻辑均写在 `Evaluate` 内，注册与工程结构见 [Go 开发指南](ids-provider-plugin-guide.md)。
 
 每个配方给出：**目标 → 路由配置 → Provider 决策要点**。
 
@@ -51,23 +51,21 @@ return &plugin.IDSDecision{
 ```
 
 - 业务拒绝用 `Respond`，基础设施故障用 `error`（由 `fail_policy` 决定放行还是 503）。
-- 注入头必须由插件**重新生成**；客户端伪造的同名头已被内核剥离。
+- 注入头必须由插件**重新生成**；列入 `allowed_headers` 的头，客户端传入的同名值不会转发到下游。
 - Redis/DB 客户端是 Provider 单例里并发安全的复用连接，密码走[共享插件配置](ids-provider-plugin-guide.md#动态配置密钥和缓存)而非 `options`。
 
 ---
 
-## 配方 2 · 开放平台签名校验（Go 或 WASM）
+## 配方 2 · 开放平台签名校验
 
 **目标**：读 App ID → 取 Secret → 校验请求签名 → 注入通用身份头。
-
-纯验签是**自包含计算**，可用 WASM（Secret 经 `config_get` 注入，验签在沙箱内算）；若 Secret 需实时从租户系统拉取则用 Go。
 
 ```yaml
 site: open.example.com
 /api:
   proxy: 127.0.0.1:8080
   ids:
-    provider: openapi-sign     # WASM 或 Go 均可，同名契约
+    provider: openapi-sign
     fail_policy: deny
     options: { app_header: X-App-Id, sign_header: X-Sign }
 ```
@@ -101,7 +99,7 @@ return &plugin.IDSDecision{
 
 **目标**：同一集群内优先命中 v2，v2 未部署时安全回退到该集群默认实例。
 
-`Meta` 是 Selector 边界内的软偏好：`{version: v2}` 存在则用 v2，不存在则回退到**同一 Selector 下未声明 route meta 的默认池**，不会落入其他版本或其他 Selector。
+`Meta` 是 Selector 边界内的软偏好：`{version: v2}` 存在则用 v2，不存在则回退到**同一 Selector 下的完整合格池**，可能包含其他版本，但不会跨 Selector。必须隔离的版本应放入 Match。
 
 ```go
 return &plugin.IDSDecision{
@@ -115,7 +113,7 @@ return &plugin.IDSDecision{
 }, nil
 ```
 
-因此集群内可有三个默认实例 + 一个灰度实例；忘记部署灰度版本时仍安全回到集群默认实例。灰度比例、AB 分流规则由 Provider 自行决定（如按租户尾号）。
+因此集群内可有三个默认实例 + 一个灰度实例；偏好版本不存在时在同集群完整合格池内选择。灰度比例、AB 分流规则由 Provider 自行决定（如按租户尾号）。真实命中与回退见 [IDS 决策链路](ids-observability.md)。
 
 ---
 
@@ -133,31 +131,6 @@ return &plugin.IDSDecision{
 - 执行顺序：**IDS → 动态限流 → Selector/Meta 服务发现 → Proxy**。超限直接 429，不查实例、不访问下游。
 - `Key` 是不透明业务主体，`QPS > 0`；进入本地缓存/Redis/日志前会被哈希。同一 Provider + 路由 + Key 共享一个 token bucket。
 - 与路由静态 `rate_limit` 并存：静态限流保护整条路由、在 IDS **之前**执行；IDS 动态限流负责按主体的额度。
-
----
-
-## 配方 6 · WASM 纯计算 Provider（Rust）
-
-**目标**：用 Rust 写一个自包含验签/校验 Provider，放置产物即热加载，不重建网关。
-
-manifest（放在 IDS WASM 目录）：
-
-```yaml
-name: rust-ids
-kind: ids
-abi: litegate.ids/v1
-module: rust-ids.wasm
-request:
-  headers: [Authorization]     # 仅按需暴露请求字段，最小化输入面
-  query: false
-  body: false
-config_prefixes: [shared.identity, providers.rust-ids]  # config_get 白名单
-limits: { timeout_ms: 100, memory_pages: 512, max_input_bytes: 1048576, max_output_bytes: 262144 }
-```
-
-Provider 导出 `alloc` + `evaluate`，输入输出为 linear memory 上的 JSON（`IDSDecision`）。完整骨架见 `examples/wasm-ids-rust/` 与 [WASM 开发指南](ids-wasm-plugin-guide.md)。
-
-**约束提醒**：WASM 内**无法**查 Redis/DB/HTTP——只能读 `config_get` 注入的值做计算。需要外部查询请改用 Go（见[选型](ids-go-vs-wasm.md)）。
 
 ---
 

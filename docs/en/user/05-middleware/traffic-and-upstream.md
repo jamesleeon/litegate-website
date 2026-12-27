@@ -57,10 +57,17 @@ middlewares:
 - **Allowed only on the `proxy` action**; on `serve`/`respond` and other actions loading fails.
 - It compiles into the Action's typed copy and reuses the proxy's **retry budget, idempotency checks and instance selection**, rather than rerunning the whole handler.
 - `AllowMultiple = false`, and it cannot be stacked with inline `retry` or the Service's `retry`.
-- Idempotent methods (GET, HEAD, PUT, DELETE, OPTIONS, TRACE) may be retried after an error; non-idempotent methods such as POST are retried only when it is certain the request was never delivered or processed (for example, the connection was never established, or gRPC `UNAVAILABLE`).
+- Idempotent methods (GET, HEAD, PUT, DELETE, OPTIONS, TRACE) may be retried after an error; non-idempotent methods such as POST are retried only when it is certain the request was never delivered or processed (for example, the connection was never established). gRPC `UNAVAILABLE` can follow an application side effect and does not make non-idempotent replay safe.
+- By default only transport failures such as connection errors are retried; a 5xx returned by the upstream goes to the client unchanged. To retry by status code, set `retry: {attempts: 2, on_status: [502, 503, 504]}` on the Service, preferably together with a circuit breaker.
 - Retries use exponential backoff, and each route's retries are budgeted (about 20% of requests in a rolling 1-second window, at least 10), so an upstream outage isn't amplified.
 
 ---
+
+### Retry budgets during long-running operation
+
+Budgets remain isolated by site, route and service. A process retains at most 4096 individual budgets. Budgets idle for more than five minutes with no in-flight requests are reclaimed by periodic checks triggered by subsequent requests. At capacity, additional routes share a conservative overflow budget; active budgets are not evicted to reset retry allowances. Extremely large route populations can therefore have retries denied more conservatively. Initial request attempts are not limited by this budget.
+
+Rule and regular-expression compilation caches also have fixed capacity. Collisions only cause recompilation, preserving matching semantics. Expressions exceeding the cache key limit still match normally but are not retained in the global caches.
 
 ## 3. `circuit_breaker` — circuit breaking
 

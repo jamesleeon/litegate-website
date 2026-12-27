@@ -1,0 +1,33 @@
+# 保存为 sites/files.yaml；与 file-actions-config.yaml 配套使用。
+# 先创建 www、shared 目录，并在 www 下放一个 index.html。
+site: "0.0.0.0"              # 匹配任意 Host；监听地址由 config.yaml 决定。
+entrypoints: [web]           # 必须与 config.yaml 中的入口名称一致。
+https: false                # 本机示例使用 HTTP。
+
+/static:
+  strip_prefix: true        # /static/logo.svg -> ./www/logo.svg。
+  compress: true            # 按 Accept-Encoding 协商压缩；支持预压缩文件。
+  file_server:
+    root: ./www             # 相对于启动 litegate 的工作目录，不是 YAML 目录。
+    index: index.html       # /static/ 返回 ./www/index.html。
+    cache_control: no-cache # 浏览器使用前重新验证；适合会更新的 HTML。
+
+/files:
+  strip_prefix: true        # /files/hello.txt -> ./shared/hello.txt。
+  list:
+    root: ./shared
+    title: 文件下载
+    show_hidden: false      # 隐藏点文件，并拒绝通过直链访问它们。
+
+/dav:
+  # WebDAV 自动使用 /dav 前缀，不要再写 strip_prefix 或 rewrite。
+  webdav:
+    root: ./shared
+    read_only: true         # 此示例匿名只读；不允许 PUT、DELETE 等写入。
+    web_ui: true            # 浏览器访问 /dav/ 时显示文件管理页面。
+    browse: true            # 允许匿名浏览目录。
+    direct_download: true   # 允许匿名下载文件。
+    show_hidden: false
+
+/:
+  respond: "File services: /static/ (website), /files/ (listing), /dav/ (WebDAV)."

@@ -286,9 +286,26 @@ Latency curves up → **check esxtop `%RDY` first** to rule out ESXi stealing CP
 - [ ] metrics / pprof `address` set to `0.0.0.0` for cross-VM scraping?
 - [ ] Only one variable changed per round?
 
+## 6. Validate optimizations in order of difficulty
+
+Compare configuration changes before modifying hot code. Measure upstream pool sharding and buffer sizes separately: more pools or smaller buffers do not necessarily improve throughput.
+
+For plaintext H1, compare the native engine:
+
+```yaml
+http:
+  server_engine: native
+```
+
+Merge this into the existing `http` configuration and restart. Set it to `standard` and restart to compare against or roll back to standard `net/http`. For TLS HTTP/1.1, `http.tls_h1_engine` (`native` / `standard`, restart required) can be configured independently, while H2 and H3 retain their existing stacks. Unsupported requests are automatically handed to `net/http`, but cancellation after a client disconnect can be delayed by about one second; workloads sensitive to immediate disconnect detection can explicitly switch back to `standard`.
+
+Then profile real workloads to distinguish gateway processing, GC, scheduling and network syscalls. PGO builds also need measurement: representative profiles do not guarantee gains, and candidates with no stable gain or with regressions should not replace the baseline. For H3, record changes in both hosts' UDP error counters, actual socket buffers and NIC queues; sysctl limits alone cannot establish buffer starvation.
+
+Validate with unprofiled processes. Keep the H2 patch, CPU budget, backend, client connection count and protocol identical, alternate test order, and compare successful QPS, P95/P99, CPU per request and missed requests. Record SHA-256 hashes of the binary and H2 overlay files so different patched builds are not mistaken for the same baseline.
+
 ## Related docs and examples
 
-- [bench-lab: benchmark lab environment](../../../../examples/bench-lab/README.md)
-- [bench-native: native service baseline](../../../../examples/bench-native/README.md)
-- [bench-proxy: proxy benchmark configuration](../../../../examples/bench-proxy)
+- bench-lab: benchmark lab environment (`examples/bench-lab/README.md`)
+- bench-native: native service baseline (`examples/bench-native/README.md`)
+- bench-proxy: proxy benchmark configuration (`examples/bench-proxy`)
 - [Metrics](../08-observability/metrics.md)

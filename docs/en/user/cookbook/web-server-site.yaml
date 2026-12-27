@@ -1,0 +1,41 @@
+# Save as sites/web-server.yaml; use web-server-config.yaml as config.yaml.
+site: "0.0.0.0"
+entrypoints: [web]
+https: false
+
+/static:
+  strip_prefix: true
+  compress: true
+  file_server:
+    root: ./www
+    indexes: [index.html, index.htm, home.html] # First existing regular file wins.
+    mime_types:
+      .wasm: application/wasm
+      .custom: application/octet-stream
+    default_type: application/octet-stream # Unknown extensions only.
+    expires: 1h              # Go duration: 30m, 24h, 168h; not 1d.
+    # expires: modified 24h   # Alternative: relative to file modification time.
+    # cache_control: public, max-age=3600 # Explicit policy takes precedence.
+    max_ranges: 4            # Above 4 ranges: send full file; 0 disables Range.
+    allow_browse: false
+
+/api/files:
+  strip_prefix: true
+  list:
+    root: ./shared
+    list_format: json        # Array of name, size, mod_time (RFC3339), is_dir.
+    show_hidden: false
+
+/download:
+  strip_prefix: true
+  bandwidth:
+    key: ip
+    download: 1048576        # Shared per-client quota: 1 MiB/s.
+    download_after: 1048576 # First 1 MiB of each response bypasses this quota.
+    total_download: 10485760 # Aggregate 10 MiB/s still applies to every byte.
+  file_server:
+    root: ./shared
+    allow_browse: false
+    max_ranges: 1
+    signed_url:
+      secret_env: LITEGATE_DOWNLOAD_SECRET # At least 32 UTF-8 bytes; set before start.

@@ -150,7 +150,7 @@ Without an existing port-80 gateway, let the issuing instance's `web` listen on 
 
 ### Observed LiteMesh compatibility defect
 
-The unmodified challenge response lacks `Link: <authorization-url>;rel="up"`. LiteGate's lego client reads that header and otherwise fails with `authorization[get]: empty URL`. [RFC 8555 §7.1](https://www.rfc-editor.org/rfc/rfc8555.html#section-7.1) describes the challenge-to-authorization `up` relation.
+The unmodified challenge response lacks `Link: <authorization-url>;rel="up"`. The lego client LiteGate used at the time reads that header and otherwise fails with `authorization[get]: empty URL`. [RFC 8555 §7.1](https://www.rfc-editor.org/rfc/rfc8555.html#section-7.1) describes the challenge-to-authorization `up` relation.
 
 On 2026-10-11, LiteMesh `internal/app/acme.go` was fixed to return the parent authorization `Link` directly, with regression coverage. The fixed binary was deployed to the lab control plane. With proxy compensation removed and fresh local certificate storage and a fresh KV prefix, new issuance succeeded and `https://a.dev.test/api` returned 200. `examples/mtls-demo/acme-proxy.py` now supplies HTTPS transport only; issuance no longer depends on header compensation. The HTTP-only deployment is a separate transport configuration issue.
 

@@ -1,47 +1,29 @@
-# DDNS (Dynamic DNS)
+# DDNS: point site hostnames at the gateway automatically
 
-## Multiple nodes and internal DNS
+> [!NOTE]
+> DDNS here is not a dynamic-DNS tool for home broadband. Its main purpose: **add a Site to LiteGate and its hostname resolves to the gateway automatically, so HTTP-based certificate issuance does not require adding the A/AAAA record again in your DNS provider's console.**
 
-A/AAAA updates preserve the record set: each node ensures its own address is present without replacing other nodes' addresses. Built-in Alibaba, Tencent and Cloudflare providers append records; third-party providers must preserve the same semantics. With Consul/LiteMesh certificate storage, distributed locks coordinate updates by provider, hostname and record type. Identical updates are idempotent and later DNS checks repair manually deleted records.
-
-```yaml
-litemesh:
-  enabled: true
-  roles:
-    cert_storage: true
-```
-
-Multiple A/AAAA addresses provide DNS rotation, not active health checking. Resolver/client caches can retain failed addresses. LiteGate persists this node's ownership in `ddns-owned.json`: after publishing a new address it withdraws its old values, and a completed sweep removes values for domains no longer served. A stopped node cannot withdraw its own records, so clean those up manually. Keep the ownership file across restarts. Renaming a provider with unchanged credentials is supported for new ownership records; if its original DNS account cannot be identified, restore that configuration or remove stale values manually.
-
-`ddns.domains` wildcards select providers for loaded exact Site/Stream names. They do not create literal wildcard A/AAAA owners; requests containing `*` are skipped and record writers reject wildcard owners. Configure explicit IPv4/IPv6 values when the node should avoid public-IP probes.
-
-Internal DNS uses `auto_cert.dns_update`, publishing the gateway's internal IP into LiteMesh KV for LiteDNS rather than updating a public DNS provider. Enable LiteMesh and align the key prefix with LiteDNS. Omitted ip detects the outbound interface address; omitted node_id uses the hostname. KV TTL is three times heartbeat_interval.
-
-```yaml
-auto_cert:
-  dns_update:
-    enabled: true
-    auto_service_host_sync: true
-    ip: ''
-    key_prefix: litedns/v1/records/
-    node_id: ''
-    record_ttl: 30
-    heartbeat_interval: 30s
-```
-
-See [internal DNS and multiple nodes](../../dynamic-dns-multi-node.md).
-
-For another DNS service, see [Add a DNS provider](dns-providers.md): compatible libdns modules can be compiled in with `litegate build --dns` without writing plugin code.
-
-LiteGate features an integrated Dynamic DNS (DDNS) engine that automatically synchronizes the gateway's public WAN IP address with the A and AAAA records of your DNS cloud provider. Default builds include Alibaba Cloud DNS, Tencent Cloud DNSPod, and Cloudflare. Huawei Cloud DNS and other providers require third-party DNS provider plugins compiled on demand.
+Default builds include Alibaba Cloud DNS, Tencent Cloud DNSPod and Cloudflare. For another DNS service, see [Add a DNS provider](dns-providers.md): compatible libdns modules can be compiled in with `litegate build --dns` without writing plugin code.
 
 ---
 
-## 1. Primary Operational Scenarios
+## 1. What it solves
 
-- Gateways deployed in networks with dynamic WAN IPs (such as residential broadband, offices, or NAT VPS).
-- Pointing the exact hostnames of loaded Sites/Streams to the active gateway node IP.
-- Seamless pairing with Let's Encrypt DNS-01 validation to achieve fully automated DNS updates and certificate renewals.
+For HTTP-01 or TLS-ALPN-01, the CA first finds your gateway through DNS, so the hostname must already resolve to the gateway's IP. Without DDNS, every new site takes two steps: configure the site in LiteGate, then add an A/AAAA record in the DNS provider's console. With DDNS, LiteGate does the second step:
+
+- On startup and hot reload, LiteGate writes A/AAAA records pointing the exact hostnames of loaded Sites/Streams at this node's public IP.
+- It re-checks every 5 minutes, restoring deleted records and following changes of this node's public IP.
+- When a site is removed, it withdraws the records this node wrote.
+
+| Validation method | DNS requirement | What DDNS does |
+| :--- | :--- | :--- |
+| HTTP-01 / TLS-ALPN-01 | Hostname resolves to the gateway (A/AAAA) | Done automatically; without DDNS you add the record by hand |
+| DNS-01 (including wildcards) | Validation TXT record | Not needed; the certificate flow writes and cleans up TXT on its own |
+
+With multiple nodes, each node registers only its own address without replacing others (see section 6). It also works where the public IP changes, but that is a side effect, not the purpose of the feature.
+
+> [!WARNING]
+> Before HTTP-01 or TLS-ALPN-01 issuance for a DDNS-managed hostname, LiteGate synchronizes A/AAAA records and waits up to 1 minute for every authoritative DNS server to return the addresses successfully published in this attempt. An unavailable auto-detected address family (such as IPv6 on an IPv4-only host) produces a warning and does not block issuance when another family was published successfully. Provider write failures and invalid explicitly configured addresses still block issuance. Checks honor the provider's `recursive_nameservers` and `dns_transport` settings and bypass local hosts entries and system DNS answers; public recursive DNS is used for zone and NS discovery by default. The gateway requires outbound access to recursive and authoritative DNS servers (UDP/TCP port 53 as configured, or a custom recursive DNS port); if checks time out, first check egress firewall rules and DNS connectivity. If DNS is not ready, no CA order is submitted; the first local retry is scheduled after 5 minutes. DNS-01 does not require this check. Authoritative readiness does not guarantee that the CA's recursive caches update immediately.
 
 ---
 
@@ -135,3 +117,36 @@ auto_cert:
 ```
 
 See [Internal DNS Publishing - Multi-Node Gateway Support](../../dynamic-dns-multi-node.md).
+
+---
+
+## 6. Multiple nodes and internal DNS
+
+A/AAAA updates preserve the record set: each node ensures its own address is present without replacing other nodes' addresses. Built-in Alibaba, Tencent and Cloudflare providers append records; third-party providers must preserve the same semantics. With Consul/LiteMesh certificate storage, distributed locks coordinate updates by provider, hostname and record type. Identical updates are idempotent and later DNS checks repair manually deleted records.
+
+```yaml
+litemesh:
+  enabled: true
+  roles:
+    cert_storage: true
+```
+
+Multiple A/AAAA addresses provide DNS rotation, not active health checking. Resolver/client caches can retain failed addresses. LiteGate persists this node's ownership in `ddns-owned.json`: after publishing a new address it withdraws its old values, and a completed sweep removes values for domains no longer served. A stopped node cannot withdraw its own records, so clean those up manually. Keep the ownership file across restarts. Renaming a provider with unchanged credentials is supported for new ownership records; if its original DNS account cannot be identified, restore that configuration or remove stale values manually.
+
+`ddns.domains` wildcards select providers for loaded exact Site/Stream names. They do not create literal wildcard A/AAAA owners; requests containing `*` are skipped and record writers reject wildcard owners. Configure explicit IPv4/IPv6 values when the node should avoid public-IP probes.
+
+Internal DNS uses `auto_cert.dns_update`, publishing the gateway's internal IP into LiteMesh KV for LiteDNS rather than updating a public DNS provider. Enable LiteMesh and align the key prefix with LiteDNS. Omitted ip detects the outbound interface address; omitted node_id uses the hostname. KV TTL is three times heartbeat_interval.
+
+```yaml
+auto_cert:
+  dns_update:
+    enabled: true
+    auto_service_host_sync: true
+    ip: ''
+    key_prefix: litedns/v1/records/
+    node_id: ''
+    record_ttl: 30
+    heartbeat_interval: 30s
+```
+
+See [internal DNS and multiple nodes](../../dynamic-dns-multi-node.md).

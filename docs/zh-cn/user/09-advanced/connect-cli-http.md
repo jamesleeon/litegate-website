@@ -87,8 +87,10 @@ litegate connect http \
 | --- | --- |
 | `--sessions 2` | 持久隧道数量 |
 | `--max-connections 128` | 每条 Session 的最大并发请求数 |
-| `--host-header preserve` | 默认；向上游保留公网 Host |
+| `--internal` | 内部模式：仅允许 Cloud 路由通过 `connect://<hostname>` 引用，不向公网 HTTP/HTTPS/SNI 暴露，也不触发 `auto_cert` |
+| `--host-header preserve` | 默认；向上游保留发布域名（或与 `--internal` 配合时按实际入站 Host） |
 | `--host-header upstream` | 使用 `--upstream` 的 Host |
+| `--host-header original` | 使用 `X-Forwarded-Host` 中的原始外层 Host（搭配 `--internal` 与 Cloud `connect://` 时为 Cloud 站点域名；不可用时回退到发布域名） |
 | `--host-header audit.internal` | 使用明确的虚拟主机名 |
 | `--cert-file` / `--key-file` | Cloud 启用 mTLS 时使用的客户端证书和私钥 |
 
@@ -113,6 +115,84 @@ litegate connect http \
 curl -v https://audit.home.example.com/healthz
 curl -N https://audit.home.example.com/events
 ```
+
+## 5. 内部模式与云边容灾
+
+> 使用场景、切换语义（POST 何时会切换）与上线验证清单见 [云端主服务 + 私网备机容灾](connect-failover.md)，本节只说明参数。
+
+当私有网络只打算把服务作为**云端站点后端或容灾备机**（例如云端主服务异常时自动切换过去），而不希望将该备用域名直接暴露到公网时，应使用 `--internal` 配合 Cloud 站点上的 `connect://<hostname>` 上游：
+
+### 四层隔离语义
+
+开启 `--internal` 后，Cloud 会对该域名实施四层隔离：
+
+1. **公网 L7 Router 不可见**：外部直接请求该域名返回 `404`，端口 80 也不会返回 `308` 跳转；
+2. **公网 SNI Mux 不可见**：即使客户端伪造 SNI 直连也会被拒绝（`connect_internal_only`）；
+3. **跳过 `auto_cert`**：不触发 ACME 申请，可安全使用 `*.home.internal` 等内部域名（仍需符合 Peer 的 `allowed_domains` 范围）；
+4. **仅限进程内 `connect://` 引用**：由 Cloud Router 在本地完成 TLS、WAF、鉴权和容灾选路后，在进程内直接送入 Connect HTTP/2 会话。
+
+### 跨租户授权（`referenced_by`）与防伪造透传
+
+- 若引用 `connect://<host>` 的云端站点域名（例如 `a.example.com`）本身不在目标 Peer 的 `allowed_domains` 内，必须在 Cloud 配置该 Peer 的 `referenced_by` 白名单后才允许引用；由服务发现标签（Docker/K8s/Consul）动态生成的配置默认拒绝引用 `connect://`。
+- 热更新 `referenced_by` 不会断开现有 Connect 会话；若运行期吊销授权，Cloud 选路阶段会立即将其视为不可用并返回 `503`。
+- 使用 `--internal` 且 CLI 设置 `--host-header original` 时，Cloud 会在内部透传 `X-Litegate-Original-Host` / `X-Litegate-Original-Proto`（入站伪造值会被剥离），私网备机与上游后端将收到真实业务域名（如 `a.example.com`）的 `Host`、`X-Forwarded-Host` 与 `X-Forwarded-Proto`。
+
+### 完整配置示例
+
+Cloud 主配置（`config.yaml`）：
+
+```yaml
+connect:
+  server:
+    enabled: true
+    hostname: connect.example.com
+    peers:
+      home:
+        token_file: /etc/litegate/secrets/home-connect.token
+        allowed_domains: ["*.home.internal"]
+        referenced_by: ["a.example.com"]
+        sessions: 2
+```
+
+Home CLI 启动：
+
+```bash
+litegate connect http \
+  --remote https://connect.example.com \
+  --name home \
+  --token-file /etc/litegate/secrets/home-connect.token \
+  --domain a-backup.home.internal \
+  --upstream http://192.168.50.247:8090 \
+  --internal \
+  --host-header original
+```
+
+Cloud 站点主备配置（`sites/a.example.com.yaml`）：
+
+```yaml
+site: a.example.com
+transports:
+  cloud_fast:
+    dial_timeout: 2s
+  backup_tr:
+    response_header_timeout: 5s
+services:
+  cloud_primary:
+    to: ["http://10.0.0.10:8080"]
+    lb: { servers_transport: cloud_fast }
+    circuit_breaker: { enabled: true, trip_threshold: 3, timeout: 30 }
+  private_backup:
+    to: ["connect://a-backup.home.internal"]
+    lb: { servers_transport: backup_tr }
+  ha_pool:
+    failover: { service: cloud_primary, fallback: private_backup }
+    timeout: 15s
+    retry: { attempts: 1, on_status: [502, 503, 504] }
+/:
+  service: ha_pool
+```
+
+> 在组合服务（`failover` / `weighted`）中，`connect://` 在选路阶段会实时校验隧道在线与授权状态：隧道离线时直接跳过或快速返回 `503`，`weighted` 不会向离线分支分流。`connect://` 上游当前支持普通请求、上传下载与 SSE，不支持 `host` 覆写、`resolver`、`proto`、上游 TLS、主动健康检查或 WebSocket/Upgrade。
 
 ## 限制与排障
 

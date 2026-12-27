@@ -32,5 +32,11 @@
     update();
     search.focus();
   });
+  // Scenario shortcuts must remain useful after a search hid their category.
+  document.querySelectorAll('.scenario').forEach(link => link.addEventListener('click', () => {
+    search.value = '';
+    filter.value = '';
+    update();
+  }));
   tools.hidden = false;
 })();

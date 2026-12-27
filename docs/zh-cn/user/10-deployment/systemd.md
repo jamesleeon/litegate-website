@@ -52,6 +52,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/litegate -config /opt/litegate/config.yaml
+ExecReload=/bin/kill -HUP $MAINPID
 WorkingDirectory=/opt/litegate
 Restart=always
 RestartSec=5
@@ -106,6 +107,19 @@ sudo setcap 'cap_net_bind_service=+ep' /usr/local/bin/litegate
 ---
 
 ## 5. 更新/重启
+
+### 重载本地主配置
+
+安装支持 SIGHUP 的 LiteGate 版本后，在服务单元中加入上面的 `ExecReload`，并执行 `sudo systemctl daemon-reload`。如果部署使用本地文件作为全局配置来源，先校验文件，再请求重载。
+
+```bash
+/usr/local/bin/litegate -t -config /opt/litegate/config.yaml && sudo systemctl reload litegate
+sudo journalctl -u litegate -n 50
+```
+
+重载命令在 SIGHUP 送出后返回。请查看网关日志或 Dashboard 的配置重载状态，确认本次变更是否生效。入口和可信代理等设置可在线应用。候选监听端口绑定失败时，现有监听继续服务。`http.read_timeout`、`http.max_header_bytes`、`http.server_engine` 和 `tls.certs_dir` 等基础设施设置需重启进程。重载若包含这类字段的变更，会被拒绝并保留正在使用的全局配置。
+
+### 更新二进制
 
 ```bash
 # 停止服务

@@ -79,6 +79,10 @@ Status constants: `draft`, `validated`, `publishing`, `active`, `active_with_war
 
 > Note: when saving or deleting while a `draft`/`validated`/`failed` working version exists, the same draft is reused and reset to `draft`; previously staged changes are **not** lost.
 
+Incremental edits compare the last edit’s baseline, the draft, and the latest live files. Independent live changes are merged on the next edit, preserving unrelated staged changes and deletions. Divergent edits to the same file or a deletion against an edit return HTTP 409. Review `GET /api/releases/{id}/diff`, reconcile the differences, submit the **complete file set** to `POST /api/releases` and review again. Full submissions and snapshot imports still replace the entire draft.
+
+`GET /api/releases/history` returns the current release in `active_release_id`. The `rollback_of` field identifies the rollback target. Failed rollbacks are excluded from editable drafts. The fields `created_by`, `updated_by`, `validated_by` and `published_by` identify the creator, latest editor, explicit validator and publisher. Editing clears the previous validation. Shared API keys and MCP operations are attributed to `api-token` and `mcp-autopilot` respectively.
+
 ---
 
 ## 4. Using it in the Dashboard
@@ -148,7 +152,24 @@ Responses are `{ "success": <bool>, "data": <object> }`.
 ]
 ```
 
+### Compare requests before publishing
+
+Choose **Publish Draft** in Configuration Release History to compare how the active configuration and draft handle the same requests. The Dashboard generates up to 100 anonymous samples from both sets of static HTTP routes, prioritizing changed routes. Samples cannot cover every match condition. For wildcard hosts, headers, identities or service fixtures, paste a `litegate test` suite into **Custom request cases**.
+
+```yaml
+tests:
+  - name: anonymous
+    request: {host: app.test, path: /admin, protocol: https}
+    expect: {status: 401}
+  - name: head
+    request: {host: app.test, path: /api/orders, method: HEAD}
+```
+
+`POST /api/releases/{id}/impact` uses the same `X-Release-Revision` as publication. An empty body generates samples. A YAML body replaces them (128 KiB and 100 cases maximum). Expectations apply to the draft. Preview never writes configuration. On conflict, review a fresh diff. Candidates come from static addresses or the supplied `instances`. No live registry or backend is queried. Both sides use the current main configuration. Dynamic tag routes, real credential checks and TCP traffic are outside this simulation. Check uncovered routes and skipped steps separately. If the active configuration fails to load, `baseline_error` gives the reason and the results cover only the draft. You can still publish from the Dashboard after confirming. A draft that fails to load returns HTTP 400. Preview is advisory and the publish API does not require a simulation.
+
 **Publishing example (curl with an API token):**
+
+After reviewing the diff, paste the X-Release-Revision header from that same response at the read prompt. It covers the entire draft and live site and stream configuration. A missing header returns HTTP 428. A conflict returns HTTP 409. Review the new diff before retrying. For MCP, pass the Revision from get_release_diff as revision to publish_release.
 
 ```bash
 # 1. Validate
@@ -156,11 +177,13 @@ curl -X POST -H "X-API-Key: $TOKEN" \
   http://127.0.0.1:9999/api/releases/20260627-153411-a1b2c3d4/validate
 
 # 2. Review the diff
-curl -H "X-API-Key: $TOKEN" \
+curl -i -H "X-API-Key: $TOKEN" \
   http://127.0.0.1:9999/api/releases/20260627-153411-a1b2c3d4/diff
 
 # 3. Publish
+read -r REVISION
 curl -X POST -H "X-API-Key: $TOKEN" \
+  -H "X-Release-Revision: $REVISION" \
   http://127.0.0.1:9999/api/releases/20260627-153411-a1b2c3d4/publish
 
 # 4. Something is wrong: roll back to the previous version

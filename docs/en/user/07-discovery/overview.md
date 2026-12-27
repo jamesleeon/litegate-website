@@ -18,6 +18,16 @@ The tag system is not owned by a single provider. Tags can come from Docker labe
 > [!NOTE]
 > `provider: discovery` maps to LiteGate's external discovery client at runtime: the HTTP blocking-query adapter for `camodns_discovery` or a compatible aggregation layer. The Nomad plugin connects directly to the Nomad API instead.
 
+## Synchronization, degradation, and readiness
+
+Catalog synchronization separates remote directory queries from instance queries, with a 10-second budget for each phase. Sources query independently, with up to 32 instance queries per source, so a slow source cannot consume another source's query slots. The complete scan retains its 30-second deadline. Discovery Provider plugins must honor context cancellation.
+
+Failures and timeouts retain each source's last successful snapshot; successful directory and instance lists update membership. LiteDeploy validates HTTP status, business `code: 200`, and an explicit `data` array, rejecting malformed or oversized (over 16 MiB) full responses. Full snapshots and deltas share per-instance validation: unsupported names (such as names containing a colon), protocols (such as `websocket`), addresses, or ports skip only that instance and record its service error. Other instances continue updating. Skipped full-snapshot instances are removed; a delta that makes an existing instance unsupported also removes it. A valid full response completes synchronization even when every instance is skipped. Plugin publication rejects late older results, including lookups for services removed by a newer directory.
+
+With Catalog enabled, initial synchronization waits at most 60 seconds. Sources can publish earlier when synchronized. At the deadline, pending initial queries are canceled and the gateway publishes available snapshots and local static configuration while incomplete sources keep retrying. Kubernetes caches that have not completed their initial sync are excluded from routing until they recover. A successful empty snapshot completes synchronization; an open connection or a single delta does not replace a full sync. The timeout only relaxes discovery completeness: configuration commit and route/listener publication must still succeed. Every independent readiness check must pass, including Litemesh mTLS certificate and policy readiness. Later transient discovery failures do not revoke the initial publication latch.
+
+Dashboard source cards distinguish `Initializing`, `Active`, `Degraded`, and `Stopped`, showing the last accepted data timestamp, its age, and when degradation began. Last success does not mean every service is fresh. Success for one service cannot clear another service's or watch stream's failure. LiteDeploy instance validation errors appear per service in `service_errors`, without marking the entire synchronizing source as failed. Readiness after the startup timeout does not mean every source has synchronized; these statuses identify outstanding failures. Snapshot age alone does not imply a fault. Stopping external discovery cancels in-flight requests and retry waits.
+
 ## 2. How Tags Flow
 
 ```mermaid

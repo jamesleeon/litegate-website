@@ -21,7 +21,7 @@ file-browser/
     └── images/
 ```
 
-Set `entrypoints.web.address` and `site` to the server's actual IP. The example uses `192.168.50.24:18091`. For local testing, use `127.0.0.1:18091` with `site: 127.0.0.1`. Set `list.root` to your shared directory; relative paths resolve from the LiteGate process working directory.
+The downloadable configuration listens on `127.0.0.1:18091` and matches any Host, so local use needs no IP changes. For LAN access, set global `entrypoints.web.address` to the server's actual LAN IP and port. Set `list.root` to your shared directory; relative paths resolve from the process working directory, not the YAML file's directory.
 
 For an existing instance, merge the site configuration and select the actual entrypoint name instead of overwriting the global configuration.
 
@@ -47,7 +47,7 @@ litegate -t -config ./config.yaml
 litegate -config ./config.yaml
 ```
 
-Open `http://192.168.50.24:18091/`. Unauthenticated requests redirect to the login page. Sign in with the configured account to return to the file listing; use **Sign out** at the bottom to log out.
+Open `http://127.0.0.1:18091/`. Unauthenticated requests redirect to login. Sign in with the configured account; use **Sign out** at the bottom to log out. For LAN access, use the configured listening IP in the URL.
 
 Switch between **List / Grid**. Click an image to open the in-page viewer. Use previous/next buttons, arrow keys, or mobile swipes; press Esc or **Close** to dismiss it. The viewer follows the current search results and sort order. Previews load original images lazily; no separate server thumbnails are generated.
 

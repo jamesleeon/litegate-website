@@ -2,7 +2,11 @@
 
 LiteGate exposes runtime metrics in the Prometheus text format, covering HTTP requests, proxying and upstreams, certificates, configuration reloads, L4 streams, service discovery and security rejections.
 
+Metrics use VictoriaMetrics/metrics and always return Prometheus text format 0.0.4; protobuf and OpenMetrics negotiation are not supported. Gateway metric names, labels and classic histogram buckets (`le`, `_sum`, `_count`) are preserved. Go/process metrics come from the lightweight library: common dashboard metrics remain available, but the full set and GC summary details can differ from client_golang. `promhttp_*` handler instrumentation is no longer exported.
+
 ## 1. Enabling
+
+The endpoint supports gzip when requested with `Accept-Encoding: gzip`. Runtime and process metrics include TYPE metadata, and classic histograms retain negative/NaN observation semantics compatible with the previous client.
 
 ```yaml
 metrics:
@@ -31,7 +35,7 @@ The tables list the metrics most useful for troubleshooting and alerting. The au
 | `litegate_proxy_requests_total` | Counter | site, route, service, method, result | Proxy request results |
 | `litegate_proxy_duration_seconds` | Histogram | upstream | Upstream request time |
 | `litegate_proxy_upstream_status_total` | Counter | service, status_class | Upstream status classes (2xx/3xx/4xx/5xx) |
-| `litegate_proxy_retries_total` | Counter | site, route, reason | Retry attempts |
+| `litegate_proxy_retries_total` | Counter | site, route, reason | Additional upstream attempts; choosing another instance after a local circuit-breaker rejection is not counted |
 | `litegate_proxy_retry_budget_exhausted_total` | Counter | site, route | Retries skipped because the global retry budget was exhausted |
 | `litegate_proxy_active_tunnels` | Gauge | site, service, route, proto | Active WebSocket/Upgrade tunnels |
 | `litegate_proxy_cache_requests_total` | Counter | result | Proxy cache lookups |
@@ -52,6 +56,7 @@ The tables list the metrics most useful for troubleshooting and alerting. The au
 |---|---|---|---|
 | `litegate_requests_rejected_total` | Counter | reason | Requests rejected by security and admission controls |
 | `litegate_rate_limited_requests_total` | Counter | route | Requests rejected by rate limiting |
+| `litegate_waf_detected_requests_total` | Counter | rule, source | WAF detections, including audit mode |
 | `litegate_waf_blocked_requests_total` | Counter | rule, source | WAF blocks |
 | `litegate_scan_protection_banned_ips` | Gauge | — | IPs currently banned by scan protection |
 

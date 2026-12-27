@@ -1,0 +1,28 @@
+# 保存为工作目录下的 config.yaml；站点规则另存为 sites/files.yaml。
+# 默认只允许本机访问：http://127.0.0.1:18080。
+mode: performance
+entrypoints:
+  web:
+    address: "127.0.0.1:18080" # 局域网共享时改为服务器的局域网 IP:端口。
+sites_dir: ./sites           # 相对于启动 litegate 的工作目录。
+streams_dir: ./streams
+http:
+  static_cache:              # Process-wide local file caches; hot reload supported.
+    metadata_ttl: 10s        # 0s disables metadata reuse (including cached root handles).
+    negative_ttl: 2s         # Cache a missing file; 0s checks again next request.
+    metadata_entries: 10000  # Multiples of 16; min 16, max 1048576.
+    content_entries: 1024    # Multiples of 16; min 16, max 1048576.
+    small_file_size: 32768   # Bytes; 0 disables file-content memory caching.
+    content_bytes: 67108864  # Total file-content bytes; 0 disables this cache.
+    idle_fds_per_file: 64    # Retained idle file descriptors per file; 0 disables reuse.
+    idle_fds_total: 4096     # Process-wide idle FD cap (mainly used on Linux).
+  port: 18080
+  https_port: 0              # 本机 HTTP 示例，不启动兼容 HTTPS 端口。
+tls:
+  enabled: false
+auto_cert:
+  enabled: false
+dashboard:
+  enabled: false
+mcp:
+  enabled: false

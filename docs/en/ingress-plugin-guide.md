@@ -76,7 +76,7 @@ Plugins parse JSON tags with `IngressConfig.Decode`; the data comes from an inde
 - Bindings are compared with `reflect.DeepEqual`. Changing only the value of the environment variable named by `password_env` does not rebuild the instance; change the binding or restart to load the new password.
 - The hook runs after global IP rules and IDS and before Site selection. The host has already stripped authoritative trust headers, `X-Forwarded-Proto` / `X-Forwarded-Host` from untrusted connections and `X-Selector-Sid` from untrusted routing clients, and injected source and forwarding-protocol metadata. The host's `Server` and `Alt-Svc` response headers are set only after plugins decline.
 
-The complete reference implementation is [forward_proxy](../../examples/plugins/ingress/forwardproxy/README.md), with tests for real HTTP, HTTPS CONNECT, buffered bytes, half-close, DNS address validation and shutdown. Its source is public in `pkg/plugins/forwardproxy` and the standard CLI blank-imports it; the Dashboard, CLI and MCP show it from the same registry and Manifest as type `ingress`. Entry plugins run at a different stage from actions/IDS but use the same compile-time registration and public SDK. Generate a bcrypt hash with `litegate -hash 'your-password'` for `password`, or use `password_env` to read a raw password; the two are mutually exclusive. `hosts` constrains TLS SNI, not the destination host.
+The complete reference implementation is forward_proxy (`examples/plugins/ingress/forwardproxy/README.md`), with tests for real HTTP, HTTPS CONNECT, buffered bytes, half-close, DNS address validation and shutdown. Its source is public in `pkg/plugins/forwardproxy` and the standard CLI blank-imports it; the Dashboard, CLI and MCP show it from the same registry and Manifest as type `ingress`. Entry plugins run at a different stage from actions/IDS but use the same compile-time registration and public SDK. Generate a bcrypt hash with `litegate -hash 'your-password'` for `password`, or use `password_env` to read a raw password; the two are mutually exclusive. `hosts` constrains TLS SNI, not the destination host.
 
 ## SDK tools and forward proxy safety rules
 
@@ -85,10 +85,36 @@ The complete reference implementation is [forward_proxy](../../examples/plugins/
 `proxyutil.Tunnel(ctx, w, r, backend, idle)` (import `pkg/plugin/proxyutil`) takes over an authorized, already dialed connection, handling HTTP/1 Hijack, HTTP/2/3 streams, bidirectional copying and cancellation. Half-close is kept only on hijacked HTTP/1 connections; on HTTP/2/3 the upload stops when the download ends and the function returns, signalling end of stream promptly. The caller closes backend; ctx should carry a maximum lifetime deadline.
 
 When sharing an entrypoint with websites, configure `hosts` or enable `probe_resistance`, otherwise absolute-form HTTP/1 requests to normal sites may get 407. `hosts` restricts TLS SNI; plaintext entrypoints should use a dedicated entrypoint or probe_resistance.
-Successful bcrypt authentication caches the SHA-256 digest of the request's authentication header for 5 minutes, renewed on hit and compared in constant time; the cache holds one entry, each instance runs at most two bcrypt verifications at once, and waiting for a slot is bound by the request context and at most 100 ms, after which 407 is returned (with probe_resistance, routing to websites continues).
-Wildcard domain rules reject local interface addresses, NAT64 `64:ff9b::/96`, `240.0.0.0/4` and `198.18.0.0/15` by default; to reach these on purpose, configure IP/CIDR explicitly. Deny rules always win.
-DNS resolution and each address dial have their own dial_timeout, while the whole request stays within max_duration; all DNS answers are validated before dialing.
+Successful bcrypt verification caches up to 256 credential digests per process. A successful result is reused for five minutes and renewed on use. For up to 24 hours after the last success or cache hit, an expired digest with the current account and bcrypt hash can use reserved revalidation capacity. Each binding runs at most two bcrypt checks at once, and at most one checks a previously unverified credential. Unverified attempts queue by source and have a budget of two checks per second with a burst of four. A first login can still time out if the unverified queue is saturated. Waiting for a worker is limited to two seconds. An admitted check runs under the request's own context. With `probe_resistance`, quick authentication failures fall through after at least two seconds. Origin-form site requests proceed immediately. Configuration accepts bcrypt costs up to 14.
 
-Dependencies.Context is injected only into ingress plugins; other plugin types get nil.
+### Forward proxy configuration
+
+| Setting | Behavior |
+| --- | --- |
+| `allowed_sources` | Optional IP addresses and CIDRs, such as `[10.0.0.0/8]`. Uses the client IP resolved by LiteGate's trusted proxy rules. A mismatch returns 403 or falls through with `probe_resistance`. |
+| `max_connections` | Total in-flight CONNECT tunnels and forwarded HTTP requests per binding. Defaults to 256. |
+| `max_connections_per_client` | In-flight limit per source. Source-based quotas use a full IPv4 address or an IPv6 `/64`. Unix connections without a resolved client IP each have their own quota. The default is half the global limit rounded down, with a minimum of 1 and a maximum of 32. |
+| `users` | List of accounts with `username` and exactly one of `password` or `password_env`. Replaces the top-level credentials when set. A user can set `allowed_destinations` to narrow the binding ACL and `max_connections` to limit that account across client IPs. |
+| `egress_source_ip` | Local source IP for TCP connections. Direct forwarding dials only target addresses in the matching address family after ACL validation. If no address matches, it returns 502 with a family-mismatch message. With a parent proxy, this IP only binds the connection to the parent. |
+| `upstream_proxy` | Optional `http://host:port` or `socks5://host:port`. URL credentials are optional. HTTP parents must permit CONNECT to the checked destination IP and port for both tunneled and plain HTTP traffic. |
+| `dns_server` | Optional literal DNS server IP, with an optional port. The default port is 53. Otherwise LiteGate uses the system resolver. |
+| `dns_cache_ttl` | Successful DNS answers are cached for 15 seconds by default. The maximum configurable TTL is one minute. Concurrent misses for the same name share a lookup, and each caller keeps its own deadline. LiteGate checks the entire cached answer set against the destination policy before each new dial. |
+
+Each applicable destination allowlist must explicitly authorize protected IPs or CIDRs. CONNECT payloads can carry WebSocket traffic. Absolute-form `ws://` Upgrade is unsupported.
+
+Debug logs record rejection reasons. Metrics export `litegate_forward_proxy_active_tunnels` and `litegate_forward_proxy_denied_total` by binding, with a reason label on denials. `litegate_ingress_tunnel_bytes_total` counts CONNECT payload bytes in each direction after the tunnel ends. Default access logs include request `upload_bytes` and response `size_bytes`.
+
+Wildcard domain rules reject local interface addresses, NAT64 `64:ff9b::/96`, `240.0.0.0/4` and `198.18.0.0/15` by default; to reach these on purpose, configure IP/CIDR explicitly. Deny rules always win.
+DNS resolution and all address dial attempts share one `dial_timeout` budget, while the whole request stays within `max_duration`; all DNS answers are validated before dialing.
+
+Dependencies.Context is injected into ingress and extension plugins; legacy action and middleware plugins may receive nil.
 The interface address snapshot is cached for 30 seconds and refreshed on demand. A cloud host's 1:1 NAT elastic public IP may not be on any interface, so the interface check cannot detect connections back to it; add the gateway's public IP to `denied_destinations`.
 Unchanged bindings reuse their instance; changing only `shutdown_grace` doesn't update the retirement grace stored in that instance — change the binding or restart.
+
+### Binding reuse and environment access
+
+Unchanged ingress bindings are shared across generations, including when other bindings are added, removed or reordered. Retiring an old generation does not cancel a binding still used by the current generation. Changed or removed bindings drain with the existing grace policy; process shutdown closes live bindings immediately, even if an uncommitted candidate also references them.
+
+`Dependencies.LookupEnv` reads gateway-owned environment values, including secrets sealed away from embedded runtimes. Standalone plugin hosts may supply their own reader; a nil reader permits falling back to `os.LookupEnv`. Never log retrieved secrets.
+
+Ingress and extension bindings own their context and `Close(context.Context)` lifecycle. Legacy action and middleware plugins continue using `Provision`/`Cleanup`; their dependency context may be nil. KV and file-storage registrations publish shared instances; deregistration is not a drain or shutdown operation. Providers must bind background work to the caller context or manage it explicitly.

@@ -1,9 +1,9 @@
 # Copy to ./config.yaml in a separate directory for this demo.
-# Set this address to an IP assigned to the server and an unused port.
+# Local access by default; use the server's actual LAN IP:port for LAN sharing.
 mode: performance
 entrypoints:
   web:
-    address: 192.168.50.24:18091
+    address: "127.0.0.1:18091"
 sites_dir: ./sites
 streams_dir: ./streams
 dashboard:

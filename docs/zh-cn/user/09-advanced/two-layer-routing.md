@@ -44,7 +44,7 @@
 
 - **Host**：`Host`、`HostRegexp`
 - **Path**：`Path`、`PathPrefix`、`PathSuffix`、`PathRegex`
-- **Query**：`Query`、`QueryPrefix` / `QueryIPrefix`、`QuerySuffix` / `QueryISuffix`、`QueryRegex`
+- **Query**：`Query`、`QueryPrefix` / `QueryIPrefix`、`QuerySuffix` / `QueryISuffix`、`QueryRegex` / `QueryRegexp`
 - **Header**：`Header`、`HeaderRegexp`、`HeaderPrefix` / `HeaderIPrefix`、`HeaderSuffix` / `HeaderISuffix`
 - **Cookie**：`Cookie`、`CookieRegex`、`CookiePrefix` / `CookieIPrefix`、`CookieSuffix` / `CookieISuffix`
 - **来源 / 方法**：`ClientIP`（支持 CIDR）、`Method`
@@ -189,7 +189,7 @@
     body: "forbidden"
 ```
 
-（注意 `ClientIP` 取的是直连 IP；如果 LiteGate 前面还有一层代理，请正确配置 `trusted_proxies` 让它解析 `X-Forwarded-For`。）
+（`ClientIP` 优先使用入口解析的真实客户端 IP；位于代理后时，只有正确配置 `real_ip.trusted_proxies` 的来源才能影响转发链解析。没有入口元数据时回退到连接地址。）
 
 ### 3.9 按请求属性动态筛选实例子集（服务发现 subset routing）
 

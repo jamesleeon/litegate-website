@@ -209,7 +209,7 @@ loader := idskit.NewIdentityLoader(func(ctx context.Context, rawToken string) (*
 
 ### 3. 正确使用 `Selector`（硬边界）与 `Meta`（软偏好）
 * **`Discovery.Selector.Match`（硬边界）**：用于多租户分库分表、机房物理隔离（如 `{"cluster": "tenant-a-dedicated"}`）。**如果目标集群无可用实例，网关将直接返回 503，绝不降级到其他集群**。
-* **`Discovery.Selector.Meta`（软偏好）**：用于灰度/金丝雀发布（如 `{"version": "v2"}`）。**如果 `v2` 实例全部挂掉或未部署，网关会自动优雅回退到该 Selector 下的默认池实例**，保障业务高可用。
+* **`Discovery.Selector.Meta`（软偏好）**：用于允许降级的灰度/金丝雀偏好（如 `{"version": "v2"}`）。**如果没有匹配的合格实例，会回退到该 Selector 下的完整合格池，可能包含其他版本**。必须隔离的版本不能放入 Meta。诊断见 [IDS 决策链路](ids-observability.md)。
 
 ---
 

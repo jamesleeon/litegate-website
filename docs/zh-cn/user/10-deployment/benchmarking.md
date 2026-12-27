@@ -286,9 +286,26 @@ histogram_quantile(0.99, sum(rate(litegate_proxy_duration_seconds_bucket[1m])) b
 - [ ] metrics / pprof 的 `address` 设了 `0.0.0.0` 才能跨 VM 抓取？
 - [ ] 每轮只改了一个变量？
 
+## 6. 按难度逐项验证优化
+
+先比较配置，再修改热点代码。上游连接池分片数与缓冲区大小都应单独测量；更多连接池或更小缓冲区不一定提高吞吐。
+
+明文 H1 可以对比原生引擎：
+
+```yaml
+http:
+  server_engine: native
+```
+
+合并到现有 `http` 配置后重启生效；改为 `standard` 并重启即可对比或回退到标准 `net/http`。如需单独控制 TLS HTTP/1.1，可设置 `http.tls_h1_engine`（`native` / `standard`，同样需重启），H2 和 H3 保持原来的协议栈。native 引擎对不支持的请求自动转交 `net/http`，但客户端断开后的取消通知可能延迟约一秒，对断开感知敏感的业务可显式切回 `standard`。
+
+随后对真实负载采集 CPU profile，区分网关处理、GC、调度与网络系统调用。PGO 构建也需要实测，代表性 profile 并不保证收益；没有稳定收益或出现回退的候选不应替换基线。对 H3 还应记录两端 UDP 错误计数的增量、实际 socket 缓冲区和网卡队列，不能只根据 sysctl 上限认定缓冲区不足。
+
+验证时使用不带采样的进程，保持 H2 patch、CPU 预算、后端、客户端连接数与协议一致，交替测试顺序，同时观察成功 QPS、P95/P99、CPU/请求和漏发率。记录二进制及 H2 overlay 文件的 SHA-256，避免把不同补丁构建当成同一基线。
+
 ## 相关文档与示例
 
-- [bench-lab：压测实验环境](../../../../examples/bench-lab/README.md)
-- [bench-native：原生服务基线](../../../../examples/bench-native/README.md)
-- [bench-proxy：代理压测配置](../../../../examples/bench-proxy)
+- bench-lab：压测实验环境 (`examples/bench-lab/README.md`)
+- bench-native：原生服务基线 (`examples/bench-native/README.md`)
+- bench-proxy：代理压测配置 (`examples/bench-proxy`)
 - [Metrics](../08-observability/metrics.md)

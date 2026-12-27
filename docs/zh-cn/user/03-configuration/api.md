@@ -1,5 +1,7 @@
 # 管理接口概览
 
+自动化发布请从[通过 API 发布站点](api-publish-site.md)开始：包含 YAML 文件读取、JSON `content` 提交、并发保护、保存与发布、结果验证。能力差异和后续建议见[与 Caddy 管理 API 对比](api-caddy-comparison.md)。
+
 LiteGate 的管理与观测入口分布在以下几个端口，各自独立开关。
 
 | 入口 | 配置 | 默认监听 | 鉴权 | 文档 |

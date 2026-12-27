@@ -68,7 +68,7 @@ litegate build \
 | `--litegate-version <v>` | 选择并锁定 LiteGate 核心模块版本。 | `--litegate-version v0.4.2` |
 | `-o, --output <path>` | 输出的二进制路径，默认 `./litegate`（Windows 为 `litegate.exe`）。 | `-o /usr/local/bin/litegate` |
 | `--keep-workdir` | 保留生成的临时模块，便于排查依赖。 | `--keep-workdir` |
-| `--tags <tags>` | Go build tags。 | `--tags wasmids` |
+| `--tags <tags>` | Go build tags。 | `--tags nonats` |
 | `--race` | 启用 Go 竞态检测器。 | `--race` |
 | `--debug` | 关闭编译优化与内联，便于调试器使用。 | `--debug` |
 | `--no-trimpath` | 在二进制中保留本地文件系统路径（默认去除）。 | `--no-trimpath` |
@@ -199,6 +199,20 @@ litegate plugins doctor
 - **配置示例安全性**：检测各插件的 `ConfigExample` 是否合法、是否存在未转义字符或超限数据。
 
 ---
+
+### 4. JavaScript 插件：`list-js` 与 `add`
+
+JavaScript 插件不需要编译，放进 `plugins/<能力>` 目录就能用。下面两个命令只是辅助：
+
+```bash
+# 列出所有能力目录里的脚本：版本、sha256、校验结果、是否正在运行
+litegate plugins list-js            # 加 --json 输出 JSON；--dir 或 --config 指定插件根目录
+
+# 先校验再原子复制到 plugins/dns，并打印可写进绑定的 sha256
+litegate plugins add --capability dns-01 ./mydns.js
+```
+
+`add` 遇到同名脚本时默认拒绝覆盖，加 `--force` 才会替换。有任何脚本校验失败时，`list-js` 以非零状态退出，方便放进 CI 或部署脚本。
 
 ## Web Dashboard 可视化查看
 

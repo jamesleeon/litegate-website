@@ -1,5 +1,7 @@
 # Management Endpoints Overview
 
+Start with [Publish a site through the API](api-publish-site.md) for reading YAML files, submitting JSON `content`, concurrency checks, save/publish and verification. See the [Caddy admin API comparison](api-caddy-comparison.md) for capabilities and recommendations.
+
 LiteGate's management and observability endpoints live on separate ports, each enabled on its own.
 
 | Endpoint | Config | Default listen | Authentication | Docs |

@@ -309,6 +309,69 @@ auto_cert:
 
 ---
 
+## JavaScript 插件
+
+从第一个 DNS-01 脚本开始学习，见 [JavaScript 插件开发指南](js-development.md)。
+
+脚本使用 `definePlugin({name, apiVersion: 1, capabilities})` 声明接口，
+`name` 与文件名一致。下表目录均位于插件根目录下：默认是 LiteGate 进程工作目录中的 `plugins`，可用全局 `js_plugins.dir` 改为绝对路径（systemd 等工作目录不固定的部署建议配置）。
+部署前运行 `litegate plugins validate-js --capability <能力> <文件.js>`。
+
+**目录规则**：`plugins/<能力名>`，能力名中的下划线写成短横线；`dns-01`、`ddns`、`https_records` 共用 `plugins/dns`，同一个脚本可以同时实现这三种能力。旧目录名 `actions`、`metrics`、`access-log`、`trace` 仍然可用，加载时日志会提示迁移到新目录；新旧目录有同名脚本时以新目录为准。
+
+**安装**：把 `.js` 文件复制到对应目录即可，不需要额外命令。`litegate plugins add --capability <能力> <文件.js>` 会先校验再原子复制，并打印 sha256；`litegate plugins list-js` 列出所有目录里的脚本、版本、校验结果和当前运行状态，Dashboard 的插件页也会在每个 JS 卡片下显示同样的信息。
+
+**生效方式（所有能力一致）**：
+
+- 脚本文件修改后，最迟约 1 秒内被发现，并在后台校验（语法、`definePlugin`、所需函数、sha256 锁定），通过后替换正在运行的版本。校验期间请求继续使用旧版本，不占用请求的时间预算。
+- 校验不通过的修改不会生效：继续运行上一个版本，错误写入日志，并显示在 `list-js` 和 Dashboard 上。从未成功加载过的脚本直接返回错误。
+- 绑定配置（引用哪个脚本、`sha256`、`allowed_hosts`、`values` 等）随配置重载生效。`js_plugins` 全局限额和 `config_source` 绑定的增删需要重启。
+
+**内容锁定（可选）**：在绑定里写 `sha256: <64 位十六进制>`，文件内容的哈希不一致时一律不执行，已在运行的锁定版本继续运行。生产环境建议开启，防止插件目录被误改或篡改后立即影响流量。`sha256` 与 `script` 写在同一层：DNS、服务发现和扩展插件写在 `config` 下，HTTP Action 写在 `action` 下，中间件写在中间件的 `config` 下，IDS 写在 `ids.options` 下。
+
+**脚本自我描述（可选）**：`definePlugin` 可额外声明 `version`（最多 64 字节）和 `description`（最多 512 字节），均为单行字符串，会显示在 `list-js` 和 Dashboard 上，便于排查当前运行的是哪个版本。
+该命令检查声明和函数是否存在，实际调用由对应模块完成。
+
+| 能力 | 脚本目录与配置入口 | 函数及返回值 |
+| --- | --- | --- |
+| `dns-01` | `plugins/dns`，`auto_cert.dns_providers[].type: js` | `present(record, ctx)` 与 `cleanup(record, ctx)`，无返回值 |
+| `ddns` | `plugins/dns`，`auto_cert.dns_providers[].type: js` 或 `js-ddns` | `sync(record, ctx)` 与 `remove(record, ctx)`，无返回值 |
+| `https_records` | `plugins/dns`，`auto_cert.dns_providers[].type: js` 或 `js-https` | `publish(record, ctx)`，无返回值 |
+| `cert_issuer` | `plugins/cert-issuer`，`extension_plugins[]` 的 `kind: cert_issuer`、`type: js` | `issue({csrPEM, domains}, ctx)`，返回叶证书在前的 PEM 链，最多 256 KiB |
+| `discovery` | `plugins/discovery`，`service_discovery.catalogs[].provider: js` | `listServices(input, ctx)`、`resolve(query, ctx)`，各返回 JSON 数组字符串，最多 1 MiB |
+| `config_source` | `plugins/config-source`，`extension_plugins[]` 的 `kind: config_source`、`type: js` | `snapshot(input, ctx)` 返回 JSON 对象字符串，最多 1 MiB |
+| `action` | `plugins/action`，路由的 `action.type: js` | `handle(request, ctx)` 返回 `{status, contentType, body}` 的 JSON 字符串，最多 256 KiB |
+| `middleware` | `plugins/middleware`，命名中间件 `type: js` | `handle(request, ctx)` 返回 `"next"` 或与 Action 相同的响应 JSON 字符串 |
+| `ids` | `plugins/ids`，代理路由的 `ids.provider: js` | `evaluate({request, options}, ctx)` 返回 IDS 决策的 JSON 字符串，最多 64 KiB |
+| `metrics_exporter` | `plugins/metrics-exporter`，`extension_plugins[]` 的 `kind: metrics_exporter`、`type: js` | `export(snapshot, ctx)`，无返回值 |
+| `access_log_exporter` | `plugins/access-log-exporter`，`extension_plugins[]` 的 `kind: access_log_exporter`、`type: js` | `exportBatch({records}, ctx)`，无返回值 |
+| `trace_exporter` | `plugins/trace-exporter`，`extension_plugins[]` 的 `kind: trace_exporter`、`type: js` | `exportBatch({records}, ctx)`，无返回值 |
+
+- DNS、服务发现和扩展插件绑定在 `config` 中指定 `script`。用 `allowed_hosts` 授权脚本访问 HTTPS，或用 `allowed_extensions` 授权编入网关的 Go 宿主函数；可选 `proxy`、`ca_cert` 和 `timeout`（如 `45s`）用于出站传输与超时覆盖。扩展插件的自定义配置写在 `config.values`。DNS 与服务发现的自定义配置直接写在 `config` 下。脚本通过 `ctx.config` 读取实例配置。同一份 DNS 脚本若同时声明了 `dns-01`、`ddns`、`https_records`，可直接只配置一条 `type: js` 实例复用凭据；若只需要单独暴露 HTTPS 记录发布（不参与证书签发），仍使用 `type: js-https`。
+- HTTP Action 的 `script` 和 `values` 直接写在 `action` 下。脚本收到 `{method, host, path, site}`，可以使用纯计算宿主函数。Go 校验并写出响应。排队和脚本执行共享 250 毫秒请求预算。脚本文件变化后最迟约 1 秒重新加载，`values` 支持密钥引用。
+- Action 和中间件可用 `request_headers`、`request_query`（逗号分隔，各最多 32 个名称）把指定的请求头和查询参数交给脚本，脚本从 `request.headers`、`request.query` 读取，值均为字符串数组，合计最多 32 KiB。未列出的字段（如 Cookie）不会进入 VM。
+- HTTP 中间件把 `script`、`values`、`request_headers`、`request_query` 写在命名中间件的 `config` 下，并通过 `use` 引用。脚本在认证后执行，使用同样的请求视图和时间预算。执行失败返回 503，非法响应返回 500。
+- IDS 在 `ids.options` 指定脚本、请求头和查询参数白名单。脚本可以放行、直接响应，或返回投影 Header、端点筛选和限流参数。排队与执行共用 100 毫秒预算。IDS 使用独立的执行槽，不会被慢的 Action/中间件挤占；如果在预算内一直没有拿到执行槽（脚本尚未开始执行），按 `fail_policy` 处理；脚本已开始执行后超时或触发内存守卫，则始终拒绝请求。见 [JS IDS 示例](../../../../examples/ids-js/README.md)。
+- DDNS 用 `ddns.domains` 指定同步域名，开启 `ddns.enabled` 并选择 `sync_a` 或 `sync_aaaa`。脚本收到 `{fqdn, zone, type, value}`，只新增或撤回该 IP，并保留同名记录的其他值。
+- ECH 用 `ech.dns_provider` 引用 `js-https` 绑定。脚本收到 `{fqdn, zone, value, owned, ttl}`。`value` 为空时只撤回 `owned` 中的值。发布时发现非 LiteGate 管理的 HTTPS 值，返回 `ctx.fail("record_conflict")`。证书由独立 DNS-01 绑定或现有证书覆盖。
+- 签发器用 `auto_cert.issuer` 引用绑定名称。Go 生成并持有私钥，校验返回证书与 CSR 的公钥和域名。
+- `listServices` 的数组元素包含 `name`、`namespace`、`tags`。 `resolve` 收到 `serviceName`、`namespace`、`servicePort`、`portName`、`serviceTag`、`metadata`，返回包含 `id`、`address`、`port`、`healthy` 等字段的端点数组。Go 不会通过该适配器启动持续监听。
+- 配置源返回 `{version, global, documents}`，至少要提供 `global` 或明确的 `documents` 数组。`global` 和每份文档的 `content` 为 YAML 文本。文档包含 `kind`、`name`、`content` 和可选的 `deleted`。LiteGate 每 30 秒拉取一次，版本应在配置变化时更新。
+- 日志和追踪导出每批最多 32 条，`records` 是 JSON 字符串数组，可用 `records.map(JSON.parse)` 解析。队列满、导出失败或实例关闭时，未送达的记录可能丢弃。
+
+### 全局限额 `js_plugins`
+
+```yaml
+js_plugins:
+  dir: /etc/litegate/plugins     # 插件根目录，默认工作目录下的 plugins
+  heap_growth_limit_mb: 128      # 内存守卫阈值，默认 128，最小 16
+  background_timeout_seconds: 30 # 后台脚本超时秒数，默认 30，范围 5–120
+  request_slots: 8               # Action/中间件并发 VM，默认 min(8, max(2, GOMAXPROCS))
+  ids_slots: 8                   # IDS 并发 VM，默认同上
+```
+
+这些值在启动时生效，修改后需要重启。
+
 ## 常见配置报错与排查
 
 1. **`has unknown action type: xxx`**（Ingress 插件为 `ingress plugin "xxx" is not compiled into this binary`，IDS 为 `ids.provider "xxx" is not registered`）

@@ -1,0 +1,41 @@
+# 保存到 sites/web-server.yaml，配合 web-server-config.yaml 使用。
+site: "0.0.0.0"
+entrypoints: [web]
+https: false
+
+/static:
+  strip_prefix: true
+  compress: true
+  file_server:
+    root: ./www
+    indexes: [index.html, index.htm, home.html] # 按顺序选择第一个存在的普通文件。
+    mime_types:
+      .wasm: application/wasm
+      .custom: application/octet-stream
+    default_type: application/octet-stream # 仅用于没有已注册 MIME 类型的扩展名。
+    expires: 1h              # Go 时长：30m、24h、168h，不支持 1d。
+    # expires: modified 24h   # 替代配置：按文件修改时间计算。
+    # cache_control: public, max-age=3600 # 显式 Cache-Control 优先。
+    max_ranges: 4            # 超过 4 个范围发送完整文件，0 禁用 Range。
+    allow_browse: false
+
+/api/files:
+  strip_prefix: true
+  list:
+    root: ./shared
+    list_format: json        # JSON 数组，字段：name、size、mod_time、is_dir。
+    show_hidden: false
+
+/download:
+  strip_prefix: true
+  bandwidth:
+    key: ip
+    download: 1048576        # 单客户端共享下载配额 1 MiB/s。
+    download_after: 1048576 # 每次响应前 1 MiB 豁免单客户端限速。
+    total_download: 10485760 # 总带宽 10 MiB/s 仍对所有字节生效。
+  file_server:
+    root: ./shared
+    allow_browse: false
+    max_ranges: 1
+    signed_url:
+      secret_env: LITEGATE_DOWNLOAD_SECRET # 至少 32 个 UTF-8 字节，启动之前设置。

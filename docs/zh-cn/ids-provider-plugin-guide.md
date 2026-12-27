@@ -2,11 +2,10 @@
 
 定位与 IDS vs middleware 见 [IDS 概览](ids-overview.md)；避坑指南见 [IDS 插件开发注意事项与避坑指南](ids-plugin-caveats.md)；端到端场景见 [IDS 配方](ids-recipes.md)。
 
-需要评估 Rust 等语言和独立热发布时，参见 [IDS WASM 插件开发指南](ids-wasm-plugin-guide.md)；该能力当前为实验性且默认不编译。
 
 ## 从开发到上线：四个环节
 
-当前 Go IDS 插件采用编译注册。Sites 和 Litemesh 标签只引用插件，不能上传、安装或编译插件。`openapi-md5` 已在默认入口内置注册，下文用它串联配置与验收。第三方插件的 options 仍由各插件定义。V2 目前支持的是 `provider`，`plugin` 只是命名改进建议，尚不可直接配置。
+当前 Go IDS 插件采用编译注册。Sites 和 Litemesh 标签只引用插件，不能上传、安装或编译插件。`openapi-md5` 默认不随二进制编译，需要使用 `go build -tags openapi_md5 ./cmd/litegate` 显式启用，下文用它串联配置与验收。第三方插件的 options 仍由各插件定义。V2 目前支持的是 `provider`，`plugin` 只是命名改进建议，尚不可直接配置。
 
 ### 1. 开发与发布
 
@@ -77,7 +76,7 @@ Dashboard 端点使用网关现有认证和监听设置；`ids_providers` 已有
 
 上线验收应发送一组可控请求，并同时核对调用计数、插件拒绝原因及后端访问记录。只有正确签名进入后端，缺失/错误/过期签名均被插件拒绝，才证明整条链路生效。关闭指标时不能依靠 Prometheus 判断执行。
 
-建议后续补齐用户可见的闭环：插件参数 Schema 查询；运行面板显示插件与路由绑定、实例及健康状态；宿主单独统计 Forward/Respond 决策；以 trace_id 关联插件名称、拒绝原因和路由。以上为改进建议，当前未实现，不应写成现成功能。拒绝原因使用固定枚举，日志不要记录密钥、完整签名或原始 Body。
+真实请求闭环见 [IDS 决策链路](ids-observability.md)：Logs 可按 Trace ID 展开插件决策、拒绝原因、实例筛选、回退、重试与最终响应；`litegate_ids_decisions_total` 单独统计宿主认可的 Forward/Respond/error/fail_open。插件可通过 `IDSDecision.Reason` 提供固定原因代码，不记录密钥、完整签名或原始 Body。参数 Schema 查询和专门的 IDS 运行面板仍是后续改进项。
 
 
 ## 实现与注册
@@ -154,6 +153,10 @@ Provider 按名称作为单例复用。网关启动及配置更新时会初始�
 
 Provider 不会接收到 `*http.Request`。`IDSInput.Request` 只提供 Method、Scheme、Host、Path、Query、Header、RemoteAddress 和 `Body()`；Body 的物化上限由宿主固定为 8 MiB，Provider 不能自行扩大。Provider 配置的更小限额属于读后业务策略：宿主可能先读取到 8 MiB，再由 Provider 复查并拒绝。返回的 Header、Query、Body 均为副本，插件不能修改网关原始请求。路由 options 通过不可变的 `IDSOptions` 读取。
 
+### 声明支持 `litegate test`
+
+`IDSProviderDescription.SimulationSafe` 默认为 `false`，此时[路由用例测试](user/03-configuration/config-tests.md)不会调用 Provider，结果为 `UNKNOWN`。只有 `Evaluate` 没有副作用、结果只取决于输入时才设为 `true`：不写状态、不扣额度，也不访问 Redis 或其他服务。Factory 与初始化同样会在测试中执行，需满足相同条件。
+
 ## 生命周期
 
 注册信息中的 Description/Schema 与 Validate 在站点加载时使用，不会提前创建运行实例。Provider 由 Factory 创建为长生命周期单例（启动与配置更新时初始化已引用插件），并可选择实现：
@@ -207,9 +210,12 @@ action:
 - `selector_merge_policy` 默认 `intersect`；IDS 与路由静态 Selector 同名不同值时拒绝。只有明确需要覆盖静态边界时才用 `override`。
 - `options` 是热更新的路由参数，每次调用收到当前值的副本。
 - `runtime` 完全由 LiteGate 宿主执行，第三方 Provider 不能覆盖。默认超时 500ms、慢调用阈值 100ms、最大并发 100；熔断默认启用。
-- `allowed_headers` 是向下游注入 Header 的白名单。
+- `allowed_headers` 用于显式授权敏感命名的下游请求头；保留头不能由插件覆盖，普通非敏感头可以投影。列出的头归插件所有：插件仍能读到客户端传入的值，但插件没有投影时宿主会删除它，不会把客户端的值转发到下游。网关认证阶段写入的权威身份头（如 `X-Tenant-ID`、`X-Auth-*`）保留。
+- `runtime.max_concurrency` 是同名 Provider 所有路由共用的总在途上限；可选的 `runtime.max_route_concurrency` 限制单条路由最多占用多少，默认 0 表示不单独限制。多个站点共用 `js` 等 Provider 时建议设置，避免一条慢路由占满全部并发槽。
 
-Go Provider 的超时是协作式取消：LiteGate 会按时结束当前 HTTP 等待，但无法强杀忽略 Context 的 Go goroutine。此类调用会继续占用 Provider 的并发槽，直至真实返回；达到上限后新调用由宿主立即拒绝，避免无限堆积。连续失败或超时达到熔断条件后，宿主暂停调用该 Provider。宿主超时和 Provider panic 始终 fail-closed，即使配置了 `fail_policy: allow` 也不会转发；`allow` 只覆盖 Provider 正常返回的 error 和宿主熔断/并发拒绝。客户端取消不计入熔断成功或失败样本。
+Go Provider 的超时是协作式取消：LiteGate 会按时结束当前 HTTP 等待，但无法强杀忽略 Context 的 Go goroutine。此类调用会继续占用 Provider 的并发槽，直至真实返回；达到上限后新调用由宿主立即拒绝，避免无限堆积。连续失败或超时达到熔断条件后，宿主暂停调用该 Provider。宿主超时和 Provider panic 始终 fail-closed，即使配置了 `fail_policy: allow` 也不会转发；`allow` 只覆盖 Provider 正常返回的 error、脚本排队超时，以及完全由这类失败触发的熔断。触发熔断的窗口中只要包含超时、panic 或资源超限，熔断期间就一律拒绝；达到并发上限也一律拒绝，避免压满并发绕过鉴权。客户端取消或请求截止后直接终止，不再执行 `fail_policy`，也不计入熔断样本。
+
+熔断按 Provider + 站点 + 路由隔离：一条路由的脚本或配置出错，不会熔断共用同一 Provider 的其他路由。同一域名的不同监听端口算不同站点；SaaS 模板下每个租户域名各自独立，`max_route_concurrency` 也按租户域名分别计算。配置热更新不会清除正在执行的调用计数和已打开的熔断。
 
 ## 性能归因与监控
 
@@ -219,8 +225,8 @@ Go Provider 的超时是协作式取消：LiteGate 会按时结束当前 HTTP �
 - `litegate_ids_evaluate_total{provider,result}`：`success`、`error`、`timeout`、`panic` 结果计数。
 - `litegate_ids_inflight{provider}`：尚未真实退出的调用数，包含请求已经超时但插件仍卡住的调用。
 - `litegate_ids_slow_total{provider}`：超过 `slow_threshold` 的调用数。
-- `litegate_ids_circuit_state{provider}`：0 为关闭、2 为打开。
-- `litegate_ids_rejected_total{provider,reason}`：因 `concurrency_limit` 或 `circuit_open` 被宿主拒绝的调用。
+- `litegate_ids_circuit_state{provider}`：0 为关闭、1 为半开、2 为打开；取该 Provider 所有路由中最严重的状态，具体路由见 `/status/json` 的 `open_routes`。
+- `litegate_ids_rejected_total{provider,reason}`：因 `concurrency_limit`、`route_concurrency_limit` 或 `circuit_open` 被宿主拒绝的调用。
 
 慢调用同时产生 `ids_slow_evaluation` 结构化日志，包含 Provider、耗时、阈值、超时、实际在途数和结果，不记录请求 Body、密钥或配置值。运行状态可通过内核的 `GetIDSRuntimeStatus()` 快照接入 Dashboard。
 
@@ -228,7 +234,6 @@ Go Provider 的超时是协作式取消：LiteGate 会按时结束当前 HTTP �
 
 - Go Provider 超时后无法被强杀。若插件忽略 Context 并在 handler 返回后才调用 `Body()`，仍存在与 `net/http` 清理原始 Body 的窄竞态；彻底解决需要重新设计 Body 所有权或调用前物化策略。
 - 为了对不响应 Context 的 Go 代码实施宿主超时，每次 Evaluate 当前会创建一个 goroutine 和结果 channel；极高 QPS 场景需要以 profile 数据决定是否引入执行池。
-- WASM 当前为实验性：合成模块测试已覆盖宿主 ABI，但真实 Rust 编译产物尚未进入发布流水线的端到端测试。
 
 以下审查项已经关闭，不再作为遗留：客户端取消不进入熔断分母；OpenAPI `max_body_size` 在加载期拒绝超过 8 MiB；完整 Body 读取不会被底层 Close 错误覆盖。
 

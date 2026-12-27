@@ -146,7 +146,7 @@ GET http://example.com/                       => 200 "<h1>public</h1>"
 
 ## 6. Exact paths and complex conditions
 
-Path keys are prefix matches. To match one exact path, or to split by method or header, use the `routes` list:
+Ordinary `/path` keys are prefix matches. To match one exact path, you can use the `=/path` path-key shorthand; a path key can also hold a list of routes with `match` adding `method` / `header` / `query` / `rule` conditions (on the same path and priority, conditional routes automatically run before the unconditional fallback). You can also use the explicit `routes` list:
 
 <!-- case: exact-match -->
 ```yaml

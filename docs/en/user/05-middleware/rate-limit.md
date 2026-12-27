@@ -28,19 +28,77 @@ site: api.example.com
   rate_limit: {rate: 60, key: ip, algorithm: sliding_window, window: 1m}
 ```
 
-Numeric limits share a budget within a site and route, equivalent to `{rate: 100, key: route}`. `key: ip` allocates one limiter per client IP. Only `route` and `ip` are supported; header and tenant expressions are not supported. Forwarded addresses honor global `trusted_proxies`. At the process-wide 100000 client-bucket cap, new clients share the route fallback bucket.
+Numeric limits share a budget within a site and route, equivalent to `{rate: 100, key: route}`. `key: ip` allocates one limiter per client IP, and extractor keys (`header:<name>`, `cookie:<name>`, `query:<name>`, `jwt:<claim>`) partition budgets by request attribute or verified JWT claim. Forwarded addresses honor global `trusted_proxies`. Per-IP buckets (100000 global cap, 50000 per-route cap) and extractor-key buckets (100000 global cap shared across extractor routes, 10000 per-route cap) live in separate in-memory tables—so a single flooded extractor route cannot fill the global extractor pool or affect any site's per-IP limits, though multiple flooded extractor routes can still exhaust the shared 100000 extractor cap. Raw extracted values are SHA-256 hashed before entering logs, snapshots, or Redis keys. On overflow, new keys fall back to that route's shared bucket while existing clients keep their own.
 
 | Field | Default | Description |
 |---|---|---|
-| `rate_limit` | `0` (disabled) | Limit number, or `{rate: number, key: route/ip, algorithm: ..., window: ...}` |
-| `rate_limit_key` | `route` | Key scope: `route` or `ip` |
+| `rate_limit` | `0` (disabled) | Limit number, or `{rate: number, key: ..., algorithm: ..., window: ...}` |
+| `rate_limit_key` | `route` | Key scope: `route`, `ip`, `header:<name>`, `cookie:<name>`, `query:<name>`, or `jwt:<claim>` |
+| `rate_limit_on_missing` | `ip` | Missing-extractor fallback (`header:`/`cookie:`/`query:`/`jwt:` only): `ip`, `route`, or `reject` (returns `400 Bad Request`, or `401 Unauthorized` for `jwt:`, with no `Retry-After` unless `reject_status`/`reject_body` is customized) |
+| `rate_limit_dry_run` | `false` | Shadow mode: deduct quota, emit headers and increment `litegate_rate_limit_dry_run_requests_total` without blocking |
+| `rate_limit_exempt_ips` | empty | List of client IPs or CIDRs that bypass rate limiting |
 | `rate_limit_algorithm` | `token_bucket` | Limiter algorithm: `token_bucket`, `sliding_window`, `sliding_window_log`, or `fixed_window` |
 | `rate_limit_window` | `1s` | Window duration (e.g. `500ms`, `1s`, `10s`, `1m`, must be integer milliseconds, min 1ms). Supported by all algorithms |
-| `rate_limit_policy` | `static` | `static` or `adaptive` (`adaptive` only supports `token_bucket` and the default 1s window) |
+| `rate_limit_policy` | `static` | `static` or `adaptive` (`adaptive` only supports `token_bucket`, `key: route`, and the default 1s window) |
+| `rate_limit_burst`, `rate_limit_headers`, `rate_limit_reject_*` | | See [burst, rejection response and quota headers](#burst-rejection-response-and-quota-headers) |
 
-Under the token bucket algorithm, regardless of whether `window` is greater than, equal to, or less than 1s (e.g. `{rate: 10, window: 500ms}` or `{rate: 100, window: 1m}`), the burst capacity is automatically set to `ceil(rate)`, and tokens refill at `rate / window.Seconds()` (e.g. 10 tokens per 500ms refilled at 20 QPS; 100 tokens per minute refilled at ~1.67 QPS). This permits initial bursts up to `rate` while strictly bounding the long-term inflow rate. When `window` is omitted, standard 1-second QPS mode applies (fractional rates like `0.5` average one request every two seconds). Sliding and fixed windows enforce the limit per `window` duration. Rejected requests receive **429 Too Many Requests**. Numeric `0` disables limiting.
+```yaml
+site: api.example.com
+middlewares:
+  pre-auth-ip:
+    type: ratelimit
+    config: {qps: "50", key: ip}
+/tenant:
+  proxy: localhost:8080
+  rate_limit:
+    rate: 50
+    key: header:X-Tenant-Id
+    on_missing: reject
+    dry_run: true
+    exempt_ips: [10.0.0.0/8, 192.168.1.10]
+/me:
+  use: pre-auth-ip
+  proxy: localhost:8080
+  auth:
+    type: jwt
+    secret: "${JWT_SECRET}"
+    subject_claim: sub
+  rate_limit: {rate: 20, key: jwt:sub, on_missing: reject}
+```
+
+`jwt:<claim>` keys require built-in JWT authentication (`auth.type: jwt` or `jwt_auth` middleware) and are not supported on `webdav` routes (where authentication runs inside the action). When `key` uses `jwt:<claim>` or a gateway-protected identity header (`X-Auth-*`, `X-Lito-*`, `X-Claim-*`, `X-Tenant-Id`, etc.), the router automatically schedules the rate limiter in `post_auth` after authentication so it only consumes verified identity. Because invalid or forged tokens are rejected during authentication before reaching `post_auth`, pair these routes with a pre-auth `key: ip` middleware (such as `pre-auth-ip` above) to protect signature verification and JWKS lookups from token floods.
+
+Under the token bucket algorithm, regardless of whether `window` is greater than, equal to, or less than 1s (e.g. `{rate: 10, window: 500ms}` or `{rate: 100, window: 1m}`), the burst capacity defaults to `ceil(rate)` (override with `burst`), and tokens refill at `rate / window.Seconds()` (e.g. 10 tokens per 500ms refilled at 20 QPS; 100 tokens per minute refilled at ~1.67 QPS). This permits initial bursts up to `rate` while strictly bounding the long-term inflow rate. When `window` is omitted, standard 1-second QPS mode applies (fractional rates like `0.5` average one request every two seconds). Sliding and fixed windows enforce the limit per `window` duration. Rejected requests receive **429 Too Many Requests** with `Retry-After` by default. Numeric `0` disables limiting.
 
 Per-IP limits use the client address resolved at ingress, never the raw request header. XFF is honored only when the direct peer belongs to `real_ip.trusted_proxies` (or a Unix ingress protected by filesystem permissions). All same-name fields form one chain, scanned right to left for the first untrusted IP; IPv4/IPv6 representations are canonicalized. Invalid or empty boundary hops fall back to the direct peer. The front proxy must overwrite incoming XFF or append the client IP it actually observes on the right of the complete chain. A gateway cannot authenticate client-supplied addresses blindly passed through by its trusted proxy. Do not trust public client networks, `0.0.0.0/0` or `::/0`.
+
+## Burst, rejection response and quota headers
+
+```yaml
+site: api.example.com
+/api:
+  proxy: localhost:8080
+  rate_limit:
+    rate: 10
+    key: ip
+    burst: 50
+    headers: standard
+    reject_status: 429
+    reject_body: '{"error":"rate_limited"}'
+    reject_content_type: application/json
+```
+
+| Field | Default | Description |
+|---|---|---|
+| `rate_limit_burst` (`burst`) | `ceil(rate)` | Token bucket capacity. Only for `token_bucket` with the `static` policy; at most 1000000 |
+| `rate_limit_headers` (`headers`) | `off` | `off`, `standard` (`RateLimit-Limit/Remaining/Reset`, plus `RateLimit-Policy` for whole-second window algorithms), `legacy` (`X-RateLimit-*`), or `all` |
+| `rate_limit_reject_status` (`reject_status`) | `429` | Rejection status, any 4xx or 5xx (e.g. `503` for load shedding) |
+| `rate_limit_reject_body` (`reject_body`) | `Too Many Requests` | Rejection body, at most 64KiB |
+| `rate_limit_reject_content_type` (`reject_content_type`) | `text/plain; charset=utf-8` | Rejection `Content-Type` |
+
+`burst` decouples the burst from the refill rate: `{rate: 1000, window: 1h}` otherwise lets a client spend the whole hour's quota at once, while `{rate: 1000, window: 1h, burst: 20}` keeps the hourly average and caps any burst at 20.
+
+Every rejection carries `Retry-After` in whole seconds (rounded up, at least 1): the time until one token refills, the current fixed window ends, the weighted previous window decays enough, or the blocking log entry expires. With `headers` enabled, every response on the route also carries quota headers, written before the request reaches the upstream. `Limit` is the bucket capacity for token buckets and the per-window limit otherwise; `Reset` is the delta in seconds until the quota is fully available again (also for `X-RateLimit-Reset`, not an epoch timestamp). When several limiters guard one request (a route limit plus a named middleware), the most restrictive one is reported. Gateway-written quota headers take precedence over upstream response headers of the same name on proxy responses (cached responses filled from upstream may still carry both). Redis mode returns quota state from the same Lua call as the decision, so headers cost no extra round trip; local fallback reports the fallback limiter's state.
 
 ## Algorithm Selection Guide
 
@@ -81,7 +139,7 @@ middlewares:
   proxy: localhost:8080
 ```
 
-Routes referencing the same middleware within a site share its 50 QPS budget; `/api` also has its own 10 QPS budget. Middleware and route buckets remain independent even when names match. Use `config.key: ip` for a shared budget per client. Named middleware accepts `qps`, `key`, `algorithm`, and `window`. Do not repeat a middleware reference on one route.
+Routes referencing the same middleware within a site share its 50 QPS budget; `/api` also has its own 10 QPS budget. Middleware and route buckets remain independent even when names match. `config.key` accepts `route`, `ip`, `header:<name>`, `cookie:<name>`, `query:<name>`, or `jwt:<claim>`. Named middleware accepts `qps`, `key`, `algorithm`, `window`, `policy`, `burst`, `headers`, `reject_status`, `reject_body`, `reject_content_type`, `on_missing`, `dry_run`, and `exempt_ips` (comma-separated IPs/CIDRs). Do not repeat a middleware reference on one route.
 
 A catch-all route does not wrap other matching routes. Apply a shared middleware to every route that needs a site-wide budget.
 
@@ -217,3 +275,16 @@ Bandwidth limits cover regular HTTP uploads, proxy responses, static files and c
 Handler rebuilds reuse limiter state. Idle client keys expire after five minutes. The process retains at most 10,000 client keys and 4,096 scopes; capacity exhaustion returns 503 with `Retry-After: 60`.
 
 The new default 64MiB body limit changes unconfigured upload endpoints. Configure a suitable route override before upgrading those endpoints.
+
+## In-flight requests by key
+
+`limit_conn` counts active HTTP handlers until they return, including response streaming and concurrent HTTP/2 requests on the same connection. It is separate from QPS limits and the global TCP `max_conns_per_ip` setting. V2 also accepts a mapping:
+
+```yaml
+site: api.example.test
+/reports:
+  proxy: http://127.0.0.1:8080
+  limit_conn: {limit: 20, key: ip}
+```
+
+Keys are `global` (default, shared per route), `ip` (trusted resolved client IP), `host`, or `header.X-Tenant`. A missing header groups requests under the same empty value; use a gateway-validated header when it represents a tenant identity. Rejections return **503** and `Retry-After: 5`. Completion, cancellation followed by handler return, and panics release the slot. When shared Redis is configured, the existing renewable leases provide distributed counting; otherwise counting is local. Named middleware accepts `type: limit_conn` with `config: {limit: 20, key: ip}`; routes using the same named definition share its scope.

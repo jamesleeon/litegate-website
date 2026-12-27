@@ -38,15 +38,27 @@
 <h1>One gateway.<br>
 <em>Explore every capability.</em>
 </h1>
-<p class="features-lead">Website hosting, application proxying, service discovery and connectivity.<br>See what LiteGate can do, from entry point to backend.</p>
+<p class="features-lead">Publish websites and APIs, discover services and choose backends by business identity.<br>Start with your goal, then explore features and their requirements.</p>
 <div class="feature-stats">
 <span>
-<strong>56</strong> features</span>
+<strong>58</strong> features</span>
 <span>
 <strong>10</strong> categories</span>
 
 </div>
 </div>
+<section class="scenario-section" aria-labelledby="scenario-title">
+<h2 id="scenario-title">What do you want to do?</h2>
+<div class="scenario-grid">
+<a class="scenario" href="#web"><h3>Publish a website or frontend</h3><p>Host static files, SPAs and Markdown, connect PHP/FastCGI, and proxy APIs on the same site.</p></a>
+<a class="scenario" href="#proxy"><h3>Govern application traffic</h3><p>Proxy HTTP, gRPC and WebSocket with health checks, retries, breakers and caching.</p></a>
+<a class="scenario" href="#discovery"><h3>Publish services as they appear</h3><p>Discover containers, Kubernetes or registry instances and build routes from tags or platform resources.</p></a>
+<a class="scenario" href="#ids-routing"><h3>Route tenants to assigned clusters</h3><p>IDS Providers return instance boundaries, version preferences and subject limits for gateway enforcement.</p></a>
+<a class="scenario" href="#network"><h3>Connect private services and assets</h3><p>Publish with Connect, or use Forward to map approved databases, Redis and SSH to local ports.</p></a>
+<a class="scenario" href="#ids-diagnostics"><h3>See where a request went</h3><p>Follow its Trace ID through routing, IDS reasons, filtering, fallback, attempts and final response.</p></a>
+</div>
+<p class="feature-scope">Built-in features still need configuration. Identity services, registries, Redis and NATS are separate dependencies when used. Custom IDS needs a business Provider. <a href="../docs/en/features.md">Read the complete scenarios, requirements and limits →</a></p>
+</section>
 <div class="feature-tools" hidden>
 <label for="feature-search">Find a feature</label>
 <input id="feature-search" type="search" placeholder="Search features, protocols or requirements…" autocomplete="off">
@@ -60,9 +72,10 @@
 <option>External service</option>
 <option>Backend required</option>
 <option>Extension</option>
+<option>Experimental</option>
 </select>
 <button id="reset-filters" type="button">Reset</button>
-<p id="feature-count" role="status" aria-live="polite">56 features</p>
+<p id="feature-count" role="status" aria-live="polite">58 features</p>
 </div>
 <div class="features-layout">
 <aside class="category-nav">
@@ -171,7 +184,7 @@
 <h3>Reverse proxy caching</h3>
 <span class="badge">Configurable</span>
 </div>
-<p>Cache proxy responses with memory and disk capacity controls, request coalescing and revalidation. Policies determine caching behavior.</p>
+<p>Cache responses locally or with an explicitly selected Redis backend, revalidate/purge entries and invalidate routes after successful writes. Sharing requires external Redis; object size, identity isolation and Vary support have defined limits.</p>
 </article>
 <article class="feature">
 <div class="feature-title">
@@ -285,7 +298,11 @@
 <h3>Dynamic DNS</h3>
 <span class="badge">External service</span>
 </div>
-<p>Integrate with Alibaba Cloud, Cloudflare, Tencent Cloud and Huawei Cloud. Configuration and record ownership control updates and cleanup.</p>
+<p>Synchronize A/AAAA and publish multiple node addresses. Aliyun, Tencent and Cloudflare are included by default; others need the corresponding plugin. TXT support does not imply A/AAAA or HTTPS-record support.</p>
+</article>
+<article class="feature">
+<div class="feature-title"><h3>DNS credentials and sealed configuration</h3><span class="badge">Configurable</span></div>
+<p>Reference DNS credentials through environment variables, files, enc://, CredKeeper or Vault. Remote services need deployment and authorization; the gateway still uses credentials at runtime.</p>
 </article>
 </div>
 </section>
@@ -337,12 +354,12 @@
 </div>
 <p>Match SQL injection, XSS, path traversal and command injection patterns in URL queries, paths and selected headers, with scan protection. Does not provide full request-body inspection or claim OWASP CRS compatibility.</p>
 </article>
-<article class="feature">
+<article class="feature" id="ids-routing">
 <div class="feature-title">
-<h3>IDS request and response hooks</h3>
+<h3>IDS business identity and tenant routing</h3>
 <span class="badge">Extension</span>
 </div>
-<p>Inspect requests and responses and apply governance decisions through Go IDS providers. Detection capabilities depend on the provider.</p>
+<p>A business Provider verifies callers and returns allow/deny, hard instance constraints, version preferences and subject QPS. Optional response hooks support session workflows. Supply tenant mappings; IDS does not switch databases or act as a network intrusion detector. <a href="ids.html">Architecture and fit</a></p>
 </article>
 </div>
 </section>
@@ -516,6 +533,10 @@
 </div>
 <p>Run the gateway, build binaries, manage plugins, check health, operate Connect and Forward, and manage systemd services from the command line.</p>
 </article>
+<article class="feature" id="ids-diagnostics">
+<div class="feature-title"><h3>IDS decision traces and final upstream</h3><span class="badge">Configurable</span></div>
+<p>Filter real requests in Logs by Trace ID, plugin, route or upstream. Expand reasons, effective Selector/Meta, pool counts, fallback, attempts and final status without copying tokens, bodies or private State.</p>
+</article>
 </div>
 </section>
 <section class="feature-section" id="extensions">
@@ -544,13 +565,6 @@
 <span class="badge">Extension</span>
 </div>
 <p>Extend actions, middleware, load balancing, DNS, discovery and IDS through public interfaces. Implement and register custom plugins, then rebuild. An interface alone does not provide every third-party integration.</p>
-</article>
-<article class="feature">
-<div class="feature-title">
-<h3>WASM IDS</h3>
-<span class="badge">Optional build</span>
-</div>
-<p>Load IDS WASM plugins with wazero and watch the plugin directory. Build with -tags wasmids and enable ids_wasm. The default build excludes this runtime.</p>
 </article>
 </div>
 </section>

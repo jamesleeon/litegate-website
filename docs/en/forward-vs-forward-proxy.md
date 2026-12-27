@@ -140,7 +140,7 @@ ingress_plugins:
 #### Client
 Internal machines install nothing; use the standard environment variable:
 ```bash
-export https_proxy="https://crawler_ops:YourPassword@proxy.example.com:443"
+export https_proxy="https://YOUR_PROXY_USER:YOUR_PROXY_PASSWORD@proxy.example.com:443"
 
 # curl or Python crawlers reach the internet through the proxy
 curl https://api.github.com/zen
@@ -191,4 +191,4 @@ or arbitrary internet sites (public APIs, crawl targets, browsing)?
 
 - [Stream configuration reference](user/03-configuration/stream-config.md)
 - [Ingress entry plugins](ingress-plugin-guide.md)
-- [forward_proxy example](../../examples/plugins/ingress/forwardproxy/README.md)
+- forward_proxy example (`examples/plugins/ingress/forwardproxy/README.md`)

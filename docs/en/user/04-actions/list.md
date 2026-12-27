@@ -1,42 +1,87 @@
-# List Action (Directory Browsing)
+# List: directory pages, previews and downloads
 
-The `list` action presents a structured, visually-pleasing web interface displaying file trees within a designated server directory. It is highly suitable for public download portals, resource repositories, and internal share grids.
+`list` provides List / Grid layouts, search, sorting, image previews and downloads. It does not upload, rename or delete files; use [WebDAV](webdav.md) for those operations.
 
----
+## Copy and start
 
-## 1. Basic Configuration
+Prepare the directory and global [config.yaml](../cookbook/file-actions-config.yaml) using the [file services quick start](../cookbook/09-file-services.md). Save this complete site as `sites/files.yaml` and put `hello.txt` in `shared`.
 
 ```yaml
-site: files.example.com
-routes:
-  - name: downloads
-    match:
-      path_prefix: /
-    list:
-      root: "/data/downloads"
-      title: "Public Downloads Portal" # Visual title displayed on the web page
-      show_hidden: false # Controls whether to display hidden dotfiles (files starting with .)
+site: "0.0.0.0"            # Any Host; global config selects the listener.
+entrypoints: [web]         # Matches config.yaml's entrypoints.web.
+https: false              # Local HTTP: http://127.0.0.1:18080/.
+list:
+  root: ./shared          # Relative to working directory, not sites/.
+  title: File downloads   # Defaults to File List.
+  show_hidden: false      # Hide dotfiles and reject direct downloads.
 ```
 
----
+```sh
+litegate -t -config ./config.yaml
+litegate -config ./config.yaml
+curl -i http://127.0.0.1:18080/hello.txt
+```
 
-## 2. Parameter Reference
+Open `http://127.0.0.1:18080/`. List always lists a directory, even if `index.html` exists. Listing, original images and downloads use the same route. Use `./litegate` or `.\litegate.exe` if it is not on PATH.
 
-| Parameter | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `title` | string | `File List` | Title text injected at the top of the directory listing interface. |
-| `show_hidden` | bool | `false` | Controls whether to display hidden files or folders starting with a dot (`.`). |
-| `root` | string | **Required** | Physical host filesystem directory containing target files. |
+## Mount at /files
 
----
+This complete alternative maps `/files/hello.txt` to `./shared/hello.txt`.
 
-## 3. Operational Security Guidelines
+```yaml
+site: "0.0.0.0"
+entrypoints: [web]
+https: false
+/files:
+  strip_prefix: true      # Otherwise lookup includes shared/files/hello.txt.
+  list:
+    root: ./shared        # Windows absolute example: D:/data/downloads.
+    title: Public downloads
+    show_hidden: false
+```
 
-> [!IMPORTANT]
-> Directory browsing exposes the physical file layout of your server host. In production environments, we strongly recommend wrapping this action inside an `auth` authentication middleware pipeline.
+Open `http://127.0.0.1:18080/files/`. Choose one complete example or merge its routes into an existing site; do not load competing examples for the same site.
 
-## List and Grid Views
+## Require login for browsing and downloads
 
-Use the List / Grid buttons to switch layouts. Grid view previews PNG, JPEG, GIF, WebP, AVIF, BMP, and SVG images; other files and directories use icons. Search and sorting work in both views. The browser remembers the selected view. Previews load original images lazily; the server does not generate thumbnails.
+Run `litegate -secret` for a separate session key and `litegate -hash 'your-password'` for a bcrypt hash. Replace both `REPLACE_...` values before saving this complete alternative as `sites/files.yaml`.
 
-Click an image in either view to open an in-page viewer. Previous/next buttons, arrow keys, mobile swipes, and Esc are supported. The viewer follows the current filtered and sorted image list. Closing it restores focus without navigating away. Use a root-level `list` with `auth.type: sso` to protect listing, images, and downloads together; see `examples/list-demo/site-sso.example.yaml`.
+```yaml
+site: "0.0.0.0"
+entrypoints: [web]
+https: false
+# Root-level auth covers listing, images, downloads and login/logout.
+auth:
+  type: sso
+  secret: 'REPLACE_WITH_RANDOM_SECRET_AT_LEAST_32_BYTES' # Paste -secret output.
+  users:
+    demo: 'REPLACE_WITH_BCRYPT_HASH' # Paste -hash output, not the password.
+  session_ttl: 3600             # Session lifetime in seconds.
+  cookie_same_site: lax
+  cookie_secure: false          # Local HTTP only; true with HTTPS.
+list:
+  root: ./shared
+  title: Private files
+  show_hidden: false
+```
+
+Visit `http://127.0.0.1:18080/` and sign in as `demo` using the original password. Downloadable files are available in [List + SSO](../cookbook/07-file-browser.md). Subpath deployments must also cover login/logout with authentication; protecting the directory page alone is insufficient.
+
+## Fields and UI
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `root` | string | Required | Existing directory readable by the process |
+| `title` | string | `File List` | Page title |
+| `show_hidden` | bool | `false` | Allow dotfiles/directories, including direct file access |
+| `strip_prefix` | bool or string | No stripping | Alongside list; true uses the matched route prefix |
+
+List / Grid buttons switch layouts. Grid previews PNG, JPEG, GIF, WebP, AVIF, BMP and SVG; other files use icons. Search and sorting apply to the current directory. The browser remembers the layout.
+
+Click an image for the in-page viewer, with previous/next, arrow keys, mobile swipes and Esc. Its order follows filtering and sorting. Originals load lazily; no thumbnails are generated, so large originals still need transferring.
+
+A page lists that directory's entries. No extra performance switch, server-side pagination parameter or cache toggle is required. Updated linear page construction is automatic; organize large collections into subdirectories. Traversal and escaping symlinks cannot access outside root.
+
+## Additional Web Server options
+
+See the [complete Web Server cookbook](../cookbook/10-web-server.md) and its copyable YAML for `indexes`, `mime_types`, `default_type`, `expires`, `max_ranges`, `list_format`, signed downloads and process-wide cache limits. `list` supports `list_format`, MIME, expiry, Range controls and signed downloads; ordered indexes apply to `serve`.

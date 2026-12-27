@@ -6,7 +6,7 @@ For ordinary PHP websites, prefer the [site-level `php` shorthand](user/03-confi
 
 > Use case: replace the Nginx role in a typical "Nginx + php-fpm" stack — LiteGate talks to php-fpm directly over a TCP port or a Unix socket.
 
----
+To migrate a site that used embedded FrankenPHP, configure a PHP-FPM upstream and keep the same site root.
 
 ## 1. Minimal config (TCP)
 
@@ -45,6 +45,11 @@ action:
 ```
 
 > Unix sockets require Unix Domain Socket support on both the LiteGate and PHP-FPM hosts. On Windows, prefer `fastcgi://127.0.0.1:9000`. A Windows Named Pipe is not a Unix socket and is not currently accepted as a FastCGI upstream.
+
+Active health checks are not supported for FastCGI Unix upstreams. Leave
+`health_check.enabled` disabled; enabling it is rejected when the configuration
+loads, including upstream lists that mix TCP and Unix sockets. Ordinary Unix
+FastCGI forwarding and passive failure handling remain available.
 
 ---
 

@@ -57,9 +57,13 @@ A named matcher accepts the same fields as an inline `match`:
 |---|---|---|
 | `path` | A string: exact match; a list: any entry matches, `*` wildcards allowed | `/login`, `[/a, "/b/*"]` |
 | `prefix` | Prefix match by path segment | `/api` |
+| `ext` | Final URL path extension, case-insensitive | `[js, css, .png]` |
+| `client_ip` | Resolved client IP/CIDR under the trusted-proxy policy | `[10.0.0.0/8, 127.0.0.1]` |
+| `remote_ip` | Connection peer IP or CIDR (including a PROXY-protocol address when configured) | `192.0.2.0/24` |
+| `protocol` | Received scheme or HTTP transport | `[h2, h3]` |
 | `method` | One or a list | `POST`, `[PUT, DELETE]` |
 | `header` | Request header equals a value | `{X-Canary: "1"}` |
-| `query` | Query parameter equals a value | `{debug: "1"}` |
+| `query` | Query parameter matches a value (`*` wildcards allowed; leading `~` for case-insensitive match) | `{debug: "1"}`, `{state: "~new_*"}` |
 | `rule` | Rule expression for complex cases | `` PathRegexp(`(?i)^/admin`) `` |
 
 **Different fields are combined with AND; entries in a `path` list with OR.** Below, `api-write` means "`POST`/`PUT`/`DELETE` requests under `/api`", and `canary` means "requests with header `X-Canary: 1`":
@@ -123,9 +127,9 @@ As in Caddy, **routes with conditions are more specific than routes that only lo
 | Order | Route kind | Example |
 |---|---|---|
 | 1 | Routes with a higher explicit `priority` | `priority: 100` |
-| 2 | Exact paths | `path: /login`, `path: [/login]` |
+| 2 | Exact paths (at the same path and priority, conditional routes precede unconditional fallbacks) | `=/login`, `path: /login`, `path: [/login]` |
 | 3 | Condition routes without `path` / `prefix` | `@blocked` (wildcard path), `@post`, `@canary` |
-| 4 | Prefix routes, longest first | `/api/v2` before `/api` |
+| 4 | Prefix routes, longest first (at the same prefix and priority, conditional routes precede unconditional fallbacks) | `/api/v2` before `/api` |
 | 5 | Site-level action (fallback) | top-level `proxy`, `spa` |
 
 So a blocking rule is not taken over by a prefix route such as `/api`:
@@ -283,7 +287,7 @@ matchers:
 routes:
   - match: "@post"
     proxy: localhost:8081
-  - match: {method: post}      # expands to the same as @post (methods are case-insensitive)
+  - match: {method: POST}      # expands to the same method as @post
     proxy: localhost:8082
 proxy: localhost:8080
 ```
@@ -291,3 +295,50 @@ proxy: localhost:8080
 When two routes have identical conditions, the second can never match, so it is an error. To reuse one named matcher, add a different condition per route with a list (see [section 4](#4-adding-conditions-to-a-named-matcher)).
 
 For every field, see the [site configuration reference](../03-configuration/site-config.md#named-request-matchers).
+
+## Matching file extensions
+
+`match.ext` accepts one extension or a non-empty list, such as `js` or `[js, css, .png]`. Entries combine with OR and other conditions with AND. Named matchers and additional conditions on path-key routes are supported. It tests the final extension of the decoded URL path, ignoring case and an optional leading dot. Query parameters, filesystem contents and response types are not inspected. Directory paths such as `/app.js/` do not match. Use existing `path` wildcards or `rule` for compound suffixes such as `tar.gz`.
+
+<!-- case: extension-cache -->
+```yaml
+site: static.example.com
+routes:
+  - match: {ext: [js, css, png]}
+    response_headers: {Cache-Control: 'public, max-age=3600'}
+    file_server: ./public
+serve: ./public
+```
+
+Extensions cannot contain paths, wildcards or regular expressions. They are routing conditions; cache policies still depend on resource versioning and the actual action. Use `PathRegexp` for complex paths and `$1` in `rewrite.path.pattern/target` for rewrite captures. Route matcher captures are not automatically exported to actions.
+
+## Client IP conditions
+
+`match.client_ip` accepts an IPv4/IPv6 address, CIDR, or non-empty list. Entries use OR; other conditions use AND. Named matchers and additional conditions on path-key routes are supported. Invalid addresses and empty lists fail loading; ranges are canonicalized, sorted and deduplicated.
+
+<!-- case: client-ip-office -->
+```yaml
+site: example.com
+matchers:
+  office: {client_ip: [10.0.0.0/8, '2001:db8::/32']}
+routes:
+  - match: ['@office', {prefix: /api}]
+    proxy: localhost:8081
+proxy: localhost:8080
+```
+
+The semantics match `ClientIP()`: use the client identity resolved at ingress under the trusted-proxy policy, or the immediate peer when ingress information is absent. Forwarding headers supplied by clients are not trusted directly. This is not an alias for a peer-only `remote_ip` condition. MCP `lookup_route` accepts `client_ip` when simulating requests.
+
+An IP mismatch may fall through to another route. To restrict access, configure an explicit deny fallback or existing access controls.
+
+## Connection matching
+
+`remote_ip` and `protocol` each accept one value or a non-empty list. Values within a list use OR. Use `RemoteIP("192.0.2.0/24")` and `Protocol("h2", "h3")` in rule expressions.
+
+`http` and `https` select cleartext and TLS respectively. `h1` selects HTTP/1.x on either transport. `h2` selects HTTP/2 over TLS, `h2c` selects cleartext HTTP/2, and `h3` selects HTTP/3. LiteGate evaluates the received connection, so after TLS termination at a load balancer a cleartext hop matches `http`. Use `client_ip` for the resolved client identity. Dashboard and MCP route simulation accept `remote_ip`, `client_ip` and `protocol` independently.
+
+## Negation and native gRPC
+
+Use `not: "@name"` or `not: {method: POST}` to negate one matcher group. Sibling conditions still use AND. For example, `match: {protocol: grpc, not: "@internal"}` matches native gRPC requests outside the `internal` matcher. An unknown GeoIP result remains unknown under negation.
+
+`grpc` matches POST requests over HTTP/2 or later with `Content-Type: application/grpc` or a native subtype such as `application/grpc+proto`. gRPC-Web has its own media type. To preview native gRPC, select `grpc` and use method `POST`.

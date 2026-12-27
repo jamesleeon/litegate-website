@@ -1,6 +1,6 @@
 # Docker 与 Swarm 能力矩阵
 
-更新于 2026-10-15。已实现接受的 P0/P1/P2 工作，下列边界仍适用。最终联合网关通过限定范围的三节点 Swarm、standalone Docker 和命名 L4 验收；已验证自有资源按完整 ID 清理，以及业务 Service 的 Spec 和版本未变。这不等于无限制功能对等或生产 HA。
+源码边界复核于 2026-11-25；下述实机验收记录来自 2026-10-15，未在本次重新执行。已实现接受的 P0/P1/P2 工作，下列边界仍适用。最终联合网关通过限定范围的三节点 Swarm、standalone Docker 和命名 L4 验收；已验证自有资源按完整 ID 清理，以及业务 Service 的 Spec 和版本未变。这不等于无限制功能对等或生产 HA。
 
 只有已注册 DSL 字段能够配置网关，任意 Docker 标签都不是网关配置；YAML 支持也不自动等于标签支持。Docker 读取容器标签，Swarm 读取 Service 的 `deploy.labels`。IDS 必须具备已编译或注册的 provider、对应能力、配置资源和操作方授权；标签不能安装插件或授予访问权限。发现别名使用 `litegate.http.services.<name>.discovery.name`，顶层 `litegate.discovery.name` 不是同义配置。
 
@@ -10,10 +10,10 @@
 | IDS 与响应钩子 | 支持 | 支持 | 支持 | Provider/options/失败策略/可信头投影/条件合并，能力和隔离校验保留 |
 | 上游主动健康检查 | 支持 | 支持 | 支持 | 启用/超时/协议/gRPC service/阈值；启用检查并设置 `initialready=false` 后成功前不转发 |
 | 重试 | 支持 | 支持 | 支持 | 额外尝试次数、状态码和方法条件、有限请求体重放；真实连接失败保留 502 |
-| 粘性 Cookie | 支持 | 支持 | 支持 | 名称/TTL/Secure/HttpOnly/SameSite/path/domain，普通和升级响应均覆盖；组合服务不支持 |
+| 粘性 Cookie | 支持 | 支持 | 支持 | 普通服务支持名称/TTL/Secure/HttpOnly/SameSite/path/domain及升级响应；组合支持 weighted.sticky.cookie 组级粘性，叶节点粘性仍不支持 |
 | Router TLS | 站点/监听器策略 | 有限已注册选项 | 有限已注册选项 | 按主机策略保留证书来源；不支持工作负载任意证书路径或命名 cert-resolver DSL |
 | 上游传输 | 支持 | 支持 | 支持 | SNI/信任/超时/连接池，中央信任资源由操作方配置 |
-| 共享资源 | 中央/本地 | 本地或显式 `@file` | 本地或显式 `@file` | Middleware/transport/TLS options 事务校验和重载，包含组合叶节点；无隐式跨 provider 查找 |
+| 共享资源 | 中央/本地 | 本地、`@file`、HTTP 中间件 `@docker` | 本地、`@file`、HTTP 中间件 `@docker` | Middleware/transport/TLS options 事务校验和重载，包含组合叶节点；无隐式跨 provider 查找 |
 | 容器/Task 健康 | 取决于发现源 | 排除 starting/unhealthy | running Task 初始可用 | Task 状态不等于 HTTP 应用就绪；主动检查提供就绪门禁 |
 | 零副本/删除/API 故障 | 可保留声明路由 | 最后容器消失即移除声明 | 零 Task 保留声明和空池 | HTTP 无可用实例返回 503；Service 删除移除路由；失败的完整快照保留最近成功状态 |
 | 多端口/发布映射 | 每 Service 配置 | 类型化 TCP/UDP 宿主映射 | Task 网络端口 | 按容器端口和协议正确映射、IPv6、缺失映射排除、纯 UDP 发布；不宣称 Swarm 宿主发布端口解析 |
@@ -25,7 +25,7 @@
 | 组合请求治理 | 支持 | 支持 | 支持 | 一次 IDS/请求体缓冲/根超时/重试预算/最终钩子；硬条件与最终 IDS 取交集；未解析模板拒绝全请求 |
 | 命名 TCP/UDP | Stream YAML | 已实现 | 已实现 | 原始 TCP/UDP、共享 TCP 端口 TLS SNI 透传、监听器原子准入已本地测试；真实 Swarm 更新/零副本/恢复和同别名来源隔离通过 |
 
-组合仅支持普通 HTTP(S)。拒绝 Cookie 和子节点重试/超时；升级请求返回 503，gRPC/gRPC-Web 返回 RPC unavailable（14），不访问上游。主分支自身条件不会变成同级备用的授权边界；共同租户条件须在组或根节点声明。空/不健康主分支切换不消耗实际尝试，允许重试的失败共用根预算。
+组合仅支持普通 HTTP(S)。支持 Weighted 组级 Sticky Cookie（包括嵌套到 Failover），拒绝叶节点负载均衡 Cookie 和子节点重试/超时；升级请求返回 503，gRPC/gRPC-Web 返回 RPC unavailable（14），不访问上游。主分支自身条件不会变成同级备用的授权边界；共同租户条件须在组或根节点声明。空/不健康主分支切换不消耗实际尝试，允许重试的失败共用根预算。组级 Sticky 的源码与回归依据见 `internal/loader/traefik_services_test.go`、`internal/router/traefik_services_test.go`，不追溯归入旧实机验收。
 
 命名 L4 不支持 IDS、中间件、组合图和命名 TLS 终止/证书路径/解析器。操作方 TCP 附着必须明确处理非 TLS/无 SNI 流量及现有 HTTP/操作方路由；冲突准入被拒绝。共享传输上限作用于同一端点和传输策略，不是每 Service 独立配额。
 
@@ -41,7 +41,7 @@
 | 证书 | Traefik 使用命名静态证书解析器并由路由引用。LiteGate 保留站点/auto-cert 来源和有限 TLS 选项；解析器及 provider 生态仍有差距。[官方 ACME](https://doc.traefik.io/traefik/v3.4/https/acme/) |
 | L4 | Traefik 文档覆盖 TCP TLS 终止/透传和 UDP 路由；LiteGate 命名 L4 范围更窄。[官方 Routers](https://doc.traefik.io/traefik/v3.4/routing/routers/) |
 
-IDS 是 LiteGate 专有契约，不是 Traefik 对等性测试。剩余差距包括更广组合来源、组合 Cookie/升级协议、命名 L4 终止与治理、证书解析器生态覆盖。不宣称吞吐基准、Manager/节点故障 HA 或生产可靠性结论。
+IDS 是 LiteGate 专有契约，不是 Traefik 对等性测试。剩余差距包括更广组合来源、组合叶级 Cookie/升级协议、命名 L4 终止与治理、证书解析器生态覆盖。不宣称吞吐基准、Manager/节点故障 HA 或生产可靠性结论。
 
 ## 最终验收证据
 
@@ -58,4 +58,4 @@ IDS 是 LiteGate 专有契约，不是 Traefik 对等性测试。剩余差距包
 - `final-cleanup-report.json` 通过：按完整 ID 移除自有 Service/network/config，三个节点均无自有 Service/network/config/container 清单残留，本地状态清除，业务 Spec 和版本与基线一致，节点保持 Ready/Active。首次短 ID 清理失败及修复恢复保存在 `final-cleanup-first-failed-report.json` 和 `final-cleanup-state-recovery.json`。
 - 保留自有镜像和 owner 范围临时构建资产用于复现；清理不代表磁盘剪枝。`phase10-source.zip` 和 `phase10-build.json` 冻结文档及实验/测试更新后的最终源码与 manifest。实际 P10 构建得到的 SHA-256 与上文实机验收 P9 网关完全一致，是已验证的同一二进制，不是新生成但未经验证的程序。
 
-参见[隔离验收实验](../../examples/swarm-acceptance/README.md)。验收完成后，本矩阵列出的功能限制仍适用。
+参见隔离验收实验 (`examples/swarm-acceptance/README.md`)。验收完成后，本矩阵列出的功能限制仍适用。

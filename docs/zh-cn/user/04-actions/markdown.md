@@ -25,6 +25,10 @@ routes:
 
 ### Mermaid 图表支持
 完全支持 Mermaid 语法。您可以在 Markdown 中直接嵌入流程图、时序图和甘特图。
+
+图表由内置在 LiteGate 二进制中的 [Pele](https://github.com/obsidianmd/pele) 渲染（兼容 Mermaid 12.1 语法），只有包含 `mermaid` 代码块的页面才会从网关保留路径 `/_litegate/assets/pele-<版本>.js` 加载，内网/离线环境可直接使用。图表颜色随页面明暗主题自动切换。
+
+**错误处理与安全隔离**：当 Pele 无法渲染某个图（不支持的图类型、解析失败或超出大小限制）时，页面会直接保留图表源码并在下方显示 Pele 给出的错误位置，不会加载外部 Mermaid.js。对于通过 WebDAV 上传的文档（不可信内容），图表内的链接和外部图片会被自动禁用。
 - 示例：
   ```mermaid
   graph LR

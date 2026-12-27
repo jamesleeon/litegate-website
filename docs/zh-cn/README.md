@@ -1,5 +1,7 @@
 # LiteGate 文档中心
 
+[支持的功能清单](features.md) · [关键字索引](keywords.md)
+
 LiteGate 是单一二进制的 HTTP / TCP 网关：放在网站、API 和内网服务前面，负责接收流量、自动配置 HTTPS、按规则转发。本文档描述当前代码的使用方式。
 
 [中文](../zh-cn/README.md) · [English](../en/README.md)
@@ -39,12 +41,13 @@ LiteGate 是单一二进制的 HTTP / TCP 网关：放在网站、API 和内网�
 
 ### 把内网服务发布到公网 / 远程访问内网资产
 
-- 入门：[Connect 配置指南](user/09-advanced/connect.md) · [Connect 典型场景](user/09-advanced/connect-scenarios.md) · [数据库 TCP 资产访问](database-proxy-solution.md)
+- 入门：[Connect 配置指南](user/09-advanced/connect.md) · [Connect 典型场景](user/09-advanced/connect-scenarios.md) · [云端主 + 私网备容灾](user/09-advanced/connect-failover.md) · [数据库 TCP 资产访问](database-proxy-solution.md)
 - 进阶：[Forward 与 Connect 怎么选](user/09-advanced/forward-and-connect.md) · [Forward 隧道与 HTTP 正向代理](forward-vs-forward-proxy.md) · [Connect 命令行与 HTTP 接口](user/09-advanced/connect-cli-http.md) · [Ingress 入口插件](ingress-plugin-guide.md)
 
 ### 证书与 HTTPS
 
 - 入门：[自动证书](user/06-certificates/auto-cert.md) · [证书申请指南](user/06-certificates/certificate-application-guide.md)
+- 升级：[升级到 native ACME 引擎（lego 已移除）](user/06-certificates/native-acme-migration.md)
 - 进阶：[DNS 服务商](user/06-certificates/dns-providers.md) · [本地 CA](user/06-certificates/local-ca.md) · [按需证书](user/06-certificates/on-demand-cert.md) · [On-Demand TLS（SaaS）](on_demand_tls.md) · [动态 DNS](user/06-certificates/ddns.md) · [内网 DNS 多节点发布](dynamic-dns-multi-node.md) · [ECH](user/06-certificates/ech.md) · [局域网 CA 与 mTLS](user/06-certificates/lan-ca-and-mtls.md) · [Connect CSR 委托](user/06-certificates/connect-csr-delegation.md) · [credkeeper](user/06-certificates/credkeeper.md) · [Sealed Secrets](user/06-certificates/sealed-secrets.md)
 
 ### 登录与安全防护
@@ -54,7 +57,7 @@ LiteGate 是单一二进制的 HTTP / TCP 网关：放在网站、API 和内网�
 
 ### 实时消息推送
 
-- 入门：[事件通知指南](user/09-advanced/event-notification.md) · [NATS 联动部署](nats_deployment_guide.md)
+- 入门：[事件通知指南](user/09-advanced/event-notification.md) · [NATS 消息总线架构](nats_architecture.md) · [NATS 联动部署](nats_deployment_guide.md)
 - 进阶：[JWT 鉴权与限制](user/09-advanced/notify-jwt-integration.md) · [可靠事件通知](user/04-actions/nats-events.md) · [NATS SSE](user/04-actions/nats-sse.md) · [NATS 能力与责任边界](nats_capability_matrix.md)
 
 ### TCP / UDP 与共用 443
@@ -65,7 +68,7 @@ LiteGate 是单一二进制的 HTTP / TCP 网关：放在网站、API 和内网�
 ### 多租户 SaaS（IDS）
 
 - 入门：[IDS 概览](ids-overview.md) · [IDS 业务决策配方](ids-recipes.md)
-- 进阶：[IDS Provider 开发与上线](ids-provider-plugin-guide.md) · [IDS 插件约束与排错](ids-plugin-caveats.md) · [IDS Provider 验收指南](ids_testing_guide.md) · [Go 与 WASM 选型](ids-go-vs-wasm.md) · [实验性 IDS WASM](ids-wasm-plugin-guide.md) · [OpenAPI MD5 兼容 Provider](openapi-md5-ids-plugin.md) · [IDS 流量治理](user/05-middleware/ids-governance.md)
+- 进阶：[SaaS 登录与集群选路](ids-saas-session-guide.md) · [IDS Provider 开发与上线](ids-provider-plugin-guide.md) · [IDS 插件约束与排错](ids-plugin-caveats.md) · [IDS Provider 验收指南](ids_testing_guide.md) · [OpenAPI MD5 兼容 Provider](openapi-md5-ids-plugin.md) · [IDS 流量治理](user/05-middleware/ids-governance.md)
 
 遇到问题先看 [常见坑](user/cookbook/04-pitfalls.md)，更多案例见 [Cookbook](user/cookbook/README.md)。
 
@@ -74,7 +77,7 @@ LiteGate 是单一二进制的 HTTP / TCP 网关：放在网站、API 和内网�
 ## 第三步：理解与查参考
 
 - 概念：[站点与路由](user/02-concepts/sites-and-routes.md) · [Actions](user/02-concepts/actions.md) · [路由优先级](user/02-concepts/routing-priority.md) · [统一入口模型](user/02-concepts/unified-entry-model.md) · [服务标签架构](user/02-concepts/tag-architecture.md) · [服务发现原理](user/02-concepts/discovery.md)
-- 配置参考：[站点 YAML 结构与字段](user/03-configuration/site-yaml-v2-concepts.md) · [站点配置参考](user/03-configuration/site-config.md) · [全局配置 `config.yaml`](user/03-configuration/global-config.md) · [配置结构与最佳实践](user/03-configuration/config-structure.md) · [Entrypoints](user/03-configuration/entrypoints.md) · [Stream 配置](user/03-configuration/stream-config.md) · [Rewrite](user/03-configuration/rewrite.md) · [上游 DNS](user/03-configuration/upstream-dns.md) · [服务标签参考](user/03-configuration/tag-reference.md) · [控制 API](user/03-configuration/api.md)
+- 配置参考：[站点 YAML 结构与字段](user/03-configuration/site-yaml-v2-concepts.md) · [站点配置参考](user/03-configuration/site-config.md) · [全局配置 `config.yaml`](user/03-configuration/global-config.md) · [配置结构与最佳实践](user/03-configuration/config-structure.md) · [Entrypoints](user/03-configuration/entrypoints.md) · [Stream 配置](user/03-configuration/stream-config.md) · [本地开发 (`litegate dev`)](user/03-configuration/local-development.md) · [路由用例测试 (`litegate test`)](user/03-configuration/config-tests.md) · [Rewrite](user/03-configuration/rewrite.md) · [上游 DNS](user/03-configuration/upstream-dns.md) · [服务标签参考](user/03-configuration/tag-reference.md) · [控制 API](user/03-configuration/api.md)
 - 中间件：[执行顺序](user/05-middleware/pipeline.md) · [路径与跳转](user/05-middleware/path-and-redirect.md)
 - 其他动作：[Respond](user/04-actions/respond.md) · [Redirect](user/04-actions/redirect.md) · [Status 看板](user/04-actions/status.md)
 - 命令行：[CLI 参考](user/01-getting-started/cli-reference.md)

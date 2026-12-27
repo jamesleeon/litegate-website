@@ -63,7 +63,7 @@ sequenceDiagram
 在多租户和敏感数据传输场景中，私钥一旦泄露，整个数据链路的机密性将彻底荡然无存。LiteGate 从架构设计和底层代码上对私钥施加了最高级别的物理隔离：
 
 ### 2.1 本地生成，绝对不出网
-- **生成位置**：私钥由 Private 节点上的 `internal/certmanager` 模块直接调用 Go 标准库密码学接口（默认 ECDSA P-256 或 RSA-2048/4096）生成。
+- **生成位置**：私钥由 Private 节点上的 `internal/certmanager` 模块直接调用 Go 标准库密码学接口（默认 ECDSA P-384 或 RSA-2048/4096）生成。
 - **协议约束**：Connect 控制面协议结构体 `CSRAckPayload` 中**彻底移除了私钥字段**。Cloud 既没有能力向 Private 下发私钥，Private 也绝不会向 Cloud 上报私钥。
 - **内存生命周期**：私钥仅在 Private 进程的 TLS 握手层解密使用。
 

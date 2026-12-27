@@ -20,7 +20,8 @@ Connect 有三种发布方式，区别在于 **TLS 在哪里终止**，这直接
 
 - 只想把一个内网网站快速放到公网 → **CLI HTTP 模式**；
 - 数据属于客户、或经过的云环境不应接触明文 → **Site 模式**；
-- 协议不是 HTTP → **L4 Stream**。
+- 协议不是 HTTP → **L4 Stream**；
+- 云端已有主服务，只想把私网作为容灾备机 / 灰度分流 / 流量镜像目标 → CLI HTTP 模式的 `--internal` + 云端 `connect://` 上游，见 [云端主服务 + 私网备机容灾](connect-failover.md)。
 
 > 本文后续内容都基于 **Site 模式**。CLI HTTP 模式在 Cloud 终止 TLS，不满足“Cloud 不接触明文”的前提，不要用于私有化数据通道。
 
@@ -446,6 +447,7 @@ Connect 注入的流量不经过本地网络监听。如果本地没有直接访
 
 - [Connect 配置与上线指南](connect.md)
 - [使用 CLI 发布内网 HTTP 服务](connect-cli-http.md)
+- [云端主服务 + 私网备机容灾（connect://）](connect-failover.md)
 - [Connect 证书委托签发与端到端私钥安全管理](../06-certificates/connect-csr-delegation.md)
 - [Forward 与 Connect 总览](forward-and-connect.md)
 - [NATS 部署指南](../../nats_deployment_guide.md)

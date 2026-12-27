@@ -5,7 +5,7 @@ Multiple replicas do not automatically share gateway memory. Plan consistency ar
 | State | Behavior across replicas |
 |---|---|
 | scan_protection risk and bans | Process-local; no shared bans |
-| proxy_cache | Local memory; cache hits are split across replicas |
+| proxy_cache | Local memory/disk by default, independent per process; explicitly selecting Redis with matching namespace and route configuration shares cached responses and invalidation generations |
 | Breakers and passive health | Process-local, reflecting each replica's results |
 | Rate limits | Depends on the mechanism; local buckets are not shared and Redis requires explicit configuration |
 | IDS sessions and caches | Provider-managed; the core does not guarantee Redis sessions |

@@ -1,6 +1,6 @@
 # Common Errors
 
-Each example below is a **wrong configuration**, followed by the error LiteGate reports when loading it (an excerpt) and the correct form.
+This page covers common errors and valid configurations that are easy to misunderstand, with their validation results and actual behavior.
 When you hit an error, search this page for the English keywords in it.
 
 Run `litegate -t -config config.yaml` to check every site file without restarting.
@@ -106,7 +106,7 @@ site: www.example.com
 
 ## 8. Site-level cors with child routes
 
-<!-- expect-error: with child routes, put root processing in an explicit / route -->
+<!-- case: site-governance-defaults -->
 ```yaml
 site: api.example.com
 cors:
@@ -117,8 +117,8 @@ cors:
   proxy: localhost:8081
 ```
 
-With child routes, site-level cors / auth / rate limits would apply only to the fallback root route, not to `/users` or `/orders`. To avoid the impression that they cover the whole site, this is an error.
-To apply them to the fallback only, put them in an explicit `/:` route; to apply them to each API, write them on each route or reuse them with [snippets](03-governance.md#5-share-one-policy-across-apis-snippets):
+Site-level cors / auth / rate limits are defaults for all routes, including `/users` and `/orders`, so this example is valid. Site-level actions are fallbacks.
+To apply them to the fallback only, put them in an explicit `/:` route; for individual route policies, reuse them with [snippets](03-governance.md#5-share-one-policy-across-apis-snippets):
 
 <!-- case: cors-per-route -->
 ```yaml
@@ -153,7 +153,7 @@ Snippets hold governance only; write `proxy` in the route that imports the snipp
 
 ## 10. The same policy in a snippet and locally
 
-<!-- expect-error: field conflicts with imported configuration -->
+<!-- case: local-policy-override -->
 ```yaml
 site: api.example.com
 snippets:
@@ -164,8 +164,7 @@ snippets:
   proxy: localhost:8080
 ```
 
-Except for request/response headers, a snippet field cannot be written again locally (so you never think it is 5 when it is really 100).
-For a different value, split into two snippets, or don't import this one on that route.
+Local policies override imported defaults. In this example `/sms` uses a rate limit of 5; other routes importing `limited` keep 100.
 
 ---
 

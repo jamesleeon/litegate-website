@@ -25,10 +25,14 @@
 ## 配置
 
 - [控制 API 参考 (Control API)](03-configuration/api.md)
+- [通过 API 发布站点](03-configuration/api-publish-site.md)
+- [与 Caddy 管理 API 对比及改进建议](03-configuration/api-caddy-comparison.md)
 - [配置结构总览与最佳实践](03-configuration/config-structure.md)
 - [Entrypoints（监听入口）](03-configuration/entrypoints.md)
 - [全局配置参考 (`config.yaml`)](03-configuration/global-config.md)
 - [L4 Stream Guide](03-configuration/l4-guide.md)
+- [本地开发域名与 HTTPS (`litegate dev`)](03-configuration/local-development.md)
+- [路由用例测试与变更影响 (`litegate test`)](03-configuration/config-tests.md)
 - [Rewrite：路径与查询参数改写](03-configuration/rewrite.md)
 - [命名 Service 与配置分层](03-configuration/services.md)
 - [站点配置参考 (`sites/*.yaml`)](03-configuration/site-config.md)
@@ -48,6 +52,7 @@
 - [Redirect Action (重定向处理)](04-actions/redirect.md)
 - [Respond Action (直接响应)](04-actions/respond.md)
 - [Serve Action (静态文件服务)](04-actions/serve.md)
+- [如何开启图片缩略图（本地或 OSS）](04-actions/image-filter.md)
 - [Status Action (系统状态监控看板)](04-actions/status.md)
 - [Template Action (服务端模板与站点渲染)](04-actions/template.md)
 - [WebDAV Action (文件管理服务)](04-actions/webdav.md)
@@ -62,6 +67,7 @@
 - [Forward Auth 外部鉴权](05-middleware/forward-auth.md)
 - [IDS 请求治理](05-middleware/ids-governance.md)
 - [IP Restriction (IP 访问控制)](05-middleware/ip-restriction.md)
+- [GeoIP（地域访问控制）](05-middleware/geoip.md)
 - [OIDC / OAuth2 认证配置指南](05-middleware/oidc.md)
 - [路径改写与重定向](05-middleware/path-and-redirect.md)
 - [Middleware Pipeline 与 Chain](05-middleware/pipeline.md)
@@ -77,6 +83,7 @@
 
 - [Auto-Cert (自动化证书管理)](06-certificates/auto-cert.md)
 - [证书申请方式与配置](06-certificates/certificate-application-guide.md)
+- [升级到 native ACME 引擎（lego 已移除）](06-certificates/native-acme-migration.md)
 - [Connect CSR 证书委托](06-certificates/connect-csr-delegation.md)
 - [CredKeeper 集中凭据托管](06-certificates/credkeeper.md)
 - [DDNS 动态域名解析](06-certificates/ddns.md)
@@ -108,6 +115,7 @@
 - [熔断（V2 配置）](09-advanced/circuit-breaker.md)
 - [使用 CLI 发布内网 HTTP 服务](09-advanced/connect-cli-http.md)
 - [Connect 场景与部署职责](09-advanced/connect-scenarios.md)
+- [云端主服务 + 私网备机容灾（connect://）](09-advanced/connect-failover.md)
 - [LiteGate Connect 配置与上线指南](09-advanced/connect.md)
 - [事件通知与离线投递](09-advanced/event-notification.md)
 - [Forward 与 Connect](09-advanced/forward-and-connect.md)
@@ -117,6 +125,7 @@
 - [共享 443：HTTPS 与 L4 Stream](09-advanced/shared-443-l4-stream.md)
 - [SNI 分流实战](09-advanced/sni-routing-recipes.md)
 - [选上游与改路径](09-advanced/two-layer-routing.md)
+- [从 Traefik 迁移](09-advanced/traefik-migration.md)
 - [WebSocket 代理](09-advanced/websocket.md)
 
 ## 部署
@@ -148,6 +157,7 @@
 - [发现：Service 与注册标签](cookbook/05-discovery.md)
 - [命名请求条件](cookbook/06-matchers.md)
 - [配置 Cookbook](cookbook/README.md)
+- [文件服务：Serve、List、WebDAV 可复制配置](cookbook/09-file-services.md)
 
 
-- [????????????????](05-middleware/bandwidth.md)
+- [大文件传输、带宽限制与请求体保护](05-middleware/bandwidth.md)

@@ -154,7 +154,7 @@
         <h2>新老服务并存，不用一次迁完</h2>
         <p>这个团队就是这样做的：新服务注册到 litemesh，一批老服务继续留在 Consul 里，不再改动。LiteGate 同时订阅多个发现源，所有实例都变成同一种服务端点，用同一套 <code>litegate.*</code> 标签生成路由。迁移可以按服务一个个来，网关配置不用跟着改。</p>
         <p>litedeploy、Docker、Kubernetes、Nomad 也都可以作为发现源同时接入。</p>
-        <a class="card-link" href="docs/zh-cn/user/07-discovery/overview.html">服务发现源总览</a>
+        <a class="card-link" href="docs/zh-cn/user/07-discovery/overview.md">服务发现源总览</a>
       </div>
       <div class="code-window">
         <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>config.yaml</div>
@@ -178,8 +178,8 @@
           <li><strong>分布式追踪</strong>：按 OTLP/HTTP 把链路发到 OpenTelemetry Collector，再进 Jaeger、Tempo 等；支持采样率，访问日志里带 <code>trace_id</code>，日志和链路能对上。</li>
           <li><strong>指标</strong>：Prometheus 格式，配合官方 Grafana 面板。</li>
         </ul>
-        <a class="card-link" href="docs/zh-cn/user/08-observability/access-log.html">访问日志</a>
-        <a class="card-link" href="docs/zh-cn/user/08-observability/trace-id.html" style="margin-left:16px">Trace ID 与链路</a>
+        <a class="card-link" href="docs/zh-cn/user/08-observability/access-log.md">访问日志</a>
+        <a class="card-link" href="docs/zh-cn/user/08-observability/trace-id.md" style="margin-left:16px">Trace ID 与链路</a>
       </div>
       <div class="code-window">
         <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>config.yaml</div>
@@ -259,7 +259,7 @@
       <div>
         <h3>最常用的组合只要一段配置</h3>
         <p>LiteGate 订阅 litedeploy 的服务注册。业务服务注册时带上 <code>litegate.http.path</code> 之类的标签，就会自动出现在网关上；实例下线自动摘除。</p>
-        <a class="card-link" href="docs/zh-cn/user/07-discovery/overview.html">服务发现源总览</a>
+        <a class="card-link" href="docs/zh-cn/user/07-discovery/overview.md">服务发现源总览</a>
       </div>
       <div class="code-window">
         <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>LiteGate · config.yaml</div>
@@ -347,8 +347,8 @@
       <h4>文档</h4>
       <ul>
         <li><a href="docs/zh-cn/">文档首页</a></li>
-        <li><a href="docs/zh-cn/user/07-discovery/overview.html">服务发现源总览</a></li>
-        <li><a href="docs/zh-cn/user/07-discovery/litemesh-mtls.html">litemesh mTLS 接入</a></li>
+        <li><a href="docs/zh-cn/user/07-discovery/overview.md">服务发现源总览</a></li>
+        <li><a href="docs/zh-cn/user/07-discovery/litemesh-mtls.md">litemesh mTLS 接入</a></li>
       </ul>
     </div>
     <div>

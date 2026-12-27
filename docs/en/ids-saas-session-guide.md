@@ -46,8 +46,8 @@ and max_concurrency, allows `X-IDS-Correlation` projection, and supplies store_r
 tenant_directory_url, correlation_header, response_token_header and success_status
 through options. API selects `saas_api` without a hook. Logout and refresh use their
 own paths and Providers with a hook. See the runnable example's current
-[site configuration](../../examples/ids-saas-session/site.yaml) and
-[plugin configuration](../../examples/ids-saas-session/plugins.yaml).
+site configuration (`examples/ids-saas-session/site.yaml`) and
+plugin configuration (`examples/ids-saas-session/plugins.yaml`).
 
 Catalog Router tags support the same hook validation:
 
@@ -82,7 +82,7 @@ panic, timeout, overload and invalid header removal are controlled. Explicit all
 can permit an ordinary callback error; timeout/panic/invalid decisions still reject.
 Late callbacks cannot modify responses and keep their lease/concurrency slot until
 they actually exit. The first hook implementation only removes permitted business
-headers: no body modification, response cache, Upgrade, gRPC or WASM response hook.
+headers: no body modification, response cache, Upgrade or gRPC.
 
 Metrics are `litegate_ids_response_duration_seconds`,
 `litegate_ids_response_total{provider,result}` and `litegate_ids_response_inflight`.
@@ -135,7 +135,9 @@ must receive invalidation, rather than competing for one broadcast message.
 
 ## Runnable example and verification
 
-See [examples/ids-saas-session](../../examples/ids-saas-session/README.md).
+> The source of `examples/ids-saas-session` is not currently included in the repository, so commands that use it need that source first, and `saas_login` and the other Providers are not built in. To try tenant-to-cluster routing on its own, run `examples/ids-saas-routing`.
+
+See examples/ids-saas-session (`examples/ids-saas-session/README.md`).
 
 ```powershell
 powershell -NoProfile -File examples/ids-saas-session/build.ps1

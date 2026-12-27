@@ -20,7 +20,7 @@
 
 **只申请和续期证书最简单。** 不启用 DDNS，也不启用 ECH 时，DNS 服务商只负责写入和清理 DNS-01 验证用 TXT，证书签发由 LiteGate 的 ACME 客户端完成。无需支持 A、AAAA 或 HTTPS 记录，也无需自动更新业务域名的 IP；业务域名的地址由你另行配置。仍需正确的凭证、托管区域和 TXT 传播；同时申请根域与通配符证书时，还应确认能保留同名 TXT 的多个验证值。专门用于证书验证的服务不应被当作完整 DNS 托管服务。
 
-**启用 DDNS 会增加 A/AAAA 管理要求。** 服务商实现需要能查询记录、追加本节点的 IP，并按具体值删除本节点旧记录，同时保留其他节点的地址。只提供“把域名的唯一 IP 改成新 IP”的接口，不满足 LiteGate 多节点 RRset 契约，即使它也称作 DDNS。重复同步同一 IP 应幂等。只有 IPv4 支持时启用 `sync_a`，保持 `sync_aaaa: false`；需要 IPv6 时再确认 AAAA 支持。
+**启用 DDNS 会增加 A/AAAA 管理要求。** DDNS 的作用是把已加载站点的域名自动解析到网关，用 HTTP-01 / TLS-ALPN-01 申请证书时不必再到服务商后台手工添加 A/AAAA 记录（见 [DDNS](ddns.md)）。服务商实现需要能查询记录、追加本节点的 IP，并按具体值删除本节点旧记录，同时保留其他节点的地址。只提供“把域名的唯一 IP 改成新 IP”的接口，不满足 LiteGate 多节点 RRset 契约，即使它也称作 DDNS。重复同步同一 IP 应幂等。只有 IPv4 支持时启用 `sync_a`，保持 `sync_aaaa: false`；需要 IPv6 时再确认 AAAA 支持。
 
 **启用 ECH 会增加 HTTPS DNS 记录管理要求。** 服务商的 API、账户权限和所选 libdns 实现都必须支持 HTTPS（类型 65），能读写 ECH 参数，并在轮换、撤回时保留不属于 LiteGate 的记录。普通 HTTPS 证书申请不需要这种 DNS 记录。发布记录只是 ECH 的一部分，网关、客户端和解析链路的其余要求见 [ECH 指南](ech.md)。ECH 不要求开启 DDNS，可以手动维护 A/AAAA。
 
@@ -84,7 +84,7 @@ ddns:
 
 启用 DDNS 后，`domains` 用于匹配已加载的 Site / Stream 域名；通配符不会直接生成 DNS 通配符记录。具体同步行为见 [DDNS 动态域名解析](ddns.md)。
 
-`zone`、`ttl`、`timeout`、`polling_interval` 由适配层处理；`secret_token`、`propagation_wait`、`skip_propagation_check`、`disable_complete_propagation`、`recursive_nameservers` 是宿主设置，不传给服务商。省略 `zone` 时通过 SOA 查找权威区域。ECH 的 HTTPS 记录配置见 [ECH 指南](ech.md)，需确认该服务商实际支持 HTTPS。
+`zone`、`ttl`、`timeout`、`polling_interval` 由适配层处理；`secret_token`、`propagation_wait`、`skip_propagation_check`、`disable_complete_propagation`、`recursive_nameservers`、`dns_transport` 是宿主设置，不传给服务商。省略 `zone` 时通过 SOA 查找权威区域。ECH 的 HTTPS 记录配置见 [ECH 指南](ech.md)，需确认该服务商实际支持 HTTPS。
 
 ## 4. 验证和排错
 
@@ -104,4 +104,4 @@ ddns:
 | 找不到 zone | 核对权威托管区域；需要时显式填写 `zone` |
 | HTTPS 操作失败 | 核对服务商 API 和实现是否支持 HTTPS，接口声明不代表类型支持 |
 
-libdns 没有对应实现时，可以编写自定义 DNS 插件；仅需要证书 DNS-01 且 lego 有对应实现时，也可以参考 lego 桥接示例。两种方式见 [DNS Provider 插件开发指南](../../dns-provider-plugin-guide.md)。
+libdns 没有对应实现时，可以编写自定义 DNS 插件，见 [DNS Provider 插件开发指南](../../dns-provider-plugin-guide.md)。

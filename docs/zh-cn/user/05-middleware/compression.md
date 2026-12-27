@@ -46,3 +46,17 @@ LiteGate 优先使用"预压缩"模式，跳过实时压缩的 CPU 开销：
 启用压缩后，256 B 至 1 MiB 的可压缩静态文件会缓存各编码的压缩结果，与原始内容共享上述缓存预算。文件版本或根目录缓存失效后重新生成；更大的文件继续流式压缩。
 
 动态压缩跳过带 Range 的请求、206 响应、已压缩响应、SSE、不适合压缩的 Content-Type，以及已知 Content-Length 小于 256 B 的响应。未知长度的流式响应不为大小阈值额外缓冲。gzip、br、zstd 的 ETag 加入编码后缀，并保留弱 ETag 的 W/ 前缀；Vary 保留原值并包含 Accept-Encoding。
+
+## 按站点或路由调整压缩
+
+```yaml
+compress: true
+compression:
+  encodings: [br, gzip]
+  min_length: 1024
+  gzip_level: 2
+  brotli_level: 4
+  zstd_level: 1
+```
+
+encodings 按服务器偏好排列，默认顺序为 zstd、br、gzip。已知长度的响应默认从 256 字节起压缩，未知长度的响应直接流式处理。级别范围为 gzip 1–9、Brotli 0–11、Zstd 1–4。

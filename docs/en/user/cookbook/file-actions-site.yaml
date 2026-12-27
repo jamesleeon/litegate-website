@@ -1,0 +1,33 @@
+# Save as sites/files.yaml; use with file-actions-config.yaml.
+# Create www and shared first, and put index.html in www.
+site: "0.0.0.0"              # Match any Host; config.yaml controls the listener.
+entrypoints: [web]           # Must match the entrypoint name in config.yaml.
+https: false                # This local demo uses HTTP.
+
+/static:
+  strip_prefix: true        # /static/logo.svg -> ./www/logo.svg.
+  compress: true            # Negotiate compression; fresh sidecars are supported.
+  file_server:
+    root: ./www             # Relative to the working directory, not this YAML file.
+    index: index.html       # /static/ serves ./www/index.html.
+    cache_control: no-cache # Browsers revalidate before reuse; suitable for HTML.
+
+/files:
+  strip_prefix: true        # /files/hello.txt -> ./shared/hello.txt.
+  list:
+    root: ./shared
+    title: File downloads
+    show_hidden: false      # Hide dotfiles and reject direct access to them.
+
+/dav:
+  # WebDAV uses /dav automatically; do not add strip_prefix or rewrite.
+  webdav:
+    root: ./shared
+    read_only: true         # Anonymous read-only demo; no PUT, DELETE, etc.
+    web_ui: true            # Show the file management UI to browsers at /dav/.
+    browse: true            # Allow anonymous directory browsing.
+    direct_download: true   # Allow anonymous file downloads.
+    show_hidden: false
+
+/:
+  respond: "File services: /static/ (website), /files/ (listing), /dav/ (WebDAV)."

@@ -150,7 +150,7 @@ https: false
 
 ### 本次发现的 LiteMesh 兼容问题
 
-未补偿的 challenge 响应缺少 `Link: <authorization-url>;rel="up"`。LiteGate 使用的 lego 客户端从该响应头读取授权 URL，因此报 `authorization[get]: empty URL`。[RFC 8555 §7.1](https://www.rfc-editor.org/rfc/rfc8555.html#section-7.1)说明 challenge 到 authorization 的 `up` 关系。
+未补偿的 challenge 响应缺少 `Link: <authorization-url>;rel="up"`。LiteGate 当时使用的 lego 客户端从该响应头读取授权 URL，因此报 `authorization[get]: empty URL`。[RFC 8555 §7.1](https://www.rfc-editor.org/rfc/rfc8555.html#section-7.1)说明 challenge 到 authorization 的 `up` 关系。
 
 2026-10-11 已在 LiteMesh `internal/app/acme.go` 修复：challenge 响应直接返回父 authorization 的 `Link`，并加入回归测试。修复版已部署到测试控制面；移除代理补偿、使用全新的本地证书目录和 KV 前缀后，重新签发成功，`https://a.dev.test/api` 返回 200。`examples/mtls-demo/acme-proxy.py` 现在仅提供 HTTPS 转发，签发不再依赖响应头补偿。HTTP 控制面缺少 HTTPS 配置是部署问题，与上述兼容缺陷分开处理。
 

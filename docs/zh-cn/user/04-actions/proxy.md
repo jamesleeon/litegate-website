@@ -18,6 +18,13 @@ action:
   lb_policy: round_robin # 负载均衡：round_robin, ip_hash, weighted, weighted_round_robin, p2c, least_conn, cookie
 ```
 
+### 负载均衡行为
+
+- `ip_hash` 对客户端 IP 和端点的服务名、ID、地址、端口使用 rendezvous hash，映射不受实例返回顺序影响。节点不健康或从发现结果消失时，只迁移原本分配给该节点的客户端；恢复后回到原映射。多台网关要得到一致结果，需要相同的端点标识和健康状态。
+- `p2c` 先比较两个候选的活跃请求数，相同时比较 EWMA 响应头延迟。HTTP 每次上游尝试在收到响应头时采样一次，早于响应过滤、响应体传输和下游写入；下载时间及 SSE 持续时间不计入该延迟，活跃计数仍覆盖整个响应或隧道生命周期。
+- `least_conn` 比较原始活跃数，同负载时均匀随机选择，不按 `weight` 除权。需要按权重分流时使用 `weighted` / `weighted_round_robin`。
+- 快速失败会使节点的活跃数偏低，`p2c` 和 `least_conn` 均不能代替健康检查。连接错误已有默认阈值的被动健康检查；若指定的 5xx 也应计为失败，在路由（`site:` 格式，与 `service` / `proxy` 同级）或 proxy action（旧格式）中配置 `passive_failure_status: [500, 502, 503, 504]`，并按需调整全局 [`passive_health`](../03-configuration/global-config.md)。达到剔除阈值前，失败节点仍可能收到流量。
+
 ### Unix socket HTTP upstream
 
 普通 HTTP 后端也可以只监听 Unix socket。客户端到 LiteGate 仍可使用
@@ -47,6 +54,32 @@ routes:
 通配域名限制可选择的 Host。socket 目录中也应只放允许该站点访问的服务 socket，
 文件及其父目录权限是最后一道安全边界。`action.host` 仅改写发给后端的 HTTP Host
 头，socket 路径始终使用客户端原始请求 Host 选择。
+
+### Connect 进程内 HTTP 上游（`connect://`）
+
+Cloud 站点也可把静态 upstream 指向由 Connect Peer 发布的 HTTP 隧道，请求在进程内直达 Connect 会话，不经本地 443 回环：
+
+```yaml
+site: a.example.com
+services:
+  cloud_primary:
+    to: ["http://10.0.0.10:8080"]
+    circuit_breaker: { enabled: true, trip_threshold: 3, timeout: 30 }
+  private_backup:
+    to: ["connect://a-backup.home.internal"]
+  ha:
+    failover: { service: cloud_primary, fallback: private_backup }
+    retry: { attempts: 1, on_status: [502, 503, 504] }
+/:
+  service: ha
+```
+
+约束与行为说明：
+
+- 地址必须使用精确 DNS 域名（`connect://<hostname>`），不允许通配符、IP、端口、路径、query 或凭证；仅限静态配置，不支持服务发现动态来源（Docker/K8s/Consul）。
+- 需满足全局启用 `connect.server.enabled`，且站点域名位于目标 Peer 的 `allowed_domains` 或 `referenced_by` 授权列表中。
+- 不支持 `host`、`resolver`、`proto`、上游 TLS/HTTP2 选项及主动 `health` 探活，仅支持 `servers_transport.response_header_timeout`；当前支持普通 HTTP、上传下载与 SSE，不支持 WebSocket/HTTP Upgrade。
+- 在 `ServiceGraph`（`failover` / `weighted`）与代理选路阶段会实时检查隧道在线与授权状态：未就绪或未授权时不参与选择或快速返回 `503`。配合 Home 侧 `litegate connect http --internal --host-header original` 的完整用法见 [使用 CLI 发布内网 HTTP 服务](../09-advanced/connect-cli-http.md#5-内部模式与云边容灾)。
 
 ---
 
@@ -96,10 +129,13 @@ action:
 ```
 
 ### 流式输出 (SSE / MCP)
-对于实时推送或大文件下载场景，必须开启流式刷新：
+`flush_interval` 的单位是毫秒。`0` 自动对 SSE、gRPC 和带有 `X-Accel-Buffering: no` 的响应即时刷新；负数在每次写入后刷新；正数最多合并指定毫秒数的写入，上游暂停发送时也会按时刷新。响应结束时会刷新剩余数据。
 ```yaml
-  flush_interval: -1 # 禁用缓冲区，实现即时刷盘 (适用于 SSE, WebSocket, MCP)
+  flush_interval: -1 # 每次响应写入后即时刷新
+  # flush_interval: 100 # 最多合并 100 毫秒的写入
 ```
+
+WebSocket 帧通过升级后的隧道传输，不受此选项控制。gRPC-Web 文本响应可能包含独立补齐的 Base64 块，客户端应按流解码，不能将整个响应当作单个 Base64 字符串。
 
 ### 超时控制
 ```yaml
@@ -110,6 +146,8 @@ action:
 ### 兼容不支持 chunked 的后端
 
 `disable_chunked: true` 会先缓冲请求体并计算 `Content-Length`。当前单请求缓冲上限为 2 MiB；超过上限会返回 `413`，不会再静默退回 chunked。流量镜像只复制可安全重放的小请求体，未知长度或较大的流式请求会跳过镜像，主请求不受影响。
+
+携带请求 trailer 时，`disable_chunked: true` 会在转发前返回 HTTP `400`。需要传递 trailer 时，请关闭 `disable_chunked`。
 
 ---
 
@@ -146,6 +184,7 @@ action:
 ```
 
 - **明文 (h2c)**：`proto: grpc` 默认以明文 HTTP/2 连后端，内网服务最常见。
+- **普通 h2c**：`proto: h2c` 以 HTTP/2 Prior Knowledge 连接非 gRPC 的明文 HTTP/2 后端（services 中对应 `loadbalancer.server.scheme: h2c`）。
 - **TLS / mTLS**：开启 `mtls: true` 会自动升级为基于 TLS 的 HTTP/2（`grpcs`），无需额外开关。
 
 ```yaml
@@ -283,3 +322,49 @@ routes:
 参与值匹配的 query 参数必须只有一个值；例如 `state=sub.x&state=main.x` 不会命中上述路由，避免网关与后端采用不同值。`state` 仍必须是随机、一次性、短期有效并与发起授权的会话绑定；前缀只负责分流，不能代替后端的 state 校验。推荐使用带签名的 `sub.<nonce>.<signature>`，或在服务端保存 `state → 授权类型` 映射。
 
 > `rewrite` 只改当前路由内的路径，**不会重新触发路由匹配**（不同于 Nginx `rewrite ... last`）。需要"干净 URL 全部回退到入口脚本"（WordPress/Laravel、SPA）请用 [`try_files`](./serve.md#5-try_files)。
+
+
+## 上游响应处理
+
+以下路由级选项适用于 `proxy` 和 `service` 动作，也可放在显式的 `action: {type: proxy, ...}` 中。
+
+### 响应头局部替换
+
+```yaml
+site: legacy.example.com
+proxy: 127.0.0.1:8080
+response_header_replacements:
+  - header: Set-Cookie
+    search: '(?i)(;\s*Domain=)old\.example\.com(;|$)'
+    replace: '${1}legacy.example.com${2}'
+```
+
+规则按列表顺序执行，使用 Go 正则表达式及捕获组替换（`$1`、`${1}`）。`search` 必须是非空合法正则，加载配置时编译；空值或非法表达式会导致配置校验失败。每个头值独立替换，多个 `Set-Cookie` 不会合并；不存在的头不会被创建。替换发生在响应过滤器和逐跳头清理之后、`res_headers`、中间件响应头和网关会话 Cookie 写入之前，后续操作仍可覆盖替换结果。
+
+### 根据上游响应转入内部路由
+
+```yaml
+site: downloads.example.com
+routes:
+  - name: private-files
+    internal: true
+    serve: {root: /srv/private}
+  - match: /download
+    proxy: 127.0.0.1:8080
+    handle_response:
+      - status: [200]
+        headers: {X-Accel-Redirect: '*'}
+        route: '@private-files'
+        rewrite: '{resp.header.X-Accel-Redirect}'
+        method: GET
+```
+
+应用完成鉴权后返回 `X-Accel-Redirect: /report.zip`，LiteGate 发送 `/srv/private/report.zip`。内部路由不能被外部直接访问，也不能配置匹配条件；目标路由的中间件和错误页策略仍会执行。目标可使用 `serve`、`respond`、`proxy` 或其他 Action。私有文件应放在所有公开文件根目录之外。
+
+按列表顺序取首条命中的规则。`status` 内多个状态码为“或”，`headers` 中各条件为“且”。头值 `*` 表示存在（包括空值），其他值按大小写敏感的完整值匹配，多值头中任一值匹配即可；头名称不区分大小写。省略条件表示全部匹配；没有命中时正常透传原响应。匹配发生在 IDS 响应检查之后、响应过滤器和头替换之前；协议升级不参与接管。
+
+命中时丢弃原上游响应体和响应头，跳过源动作的响应过滤器、头替换及 `on_success`，执行目标路由。原响应体直接关闭，不做无界排空，可能影响上游连接复用。源路由中间件仍包裹最终响应，并中止源路由的代理缓存填充，避免目标的私有响应被源路由缓存。源路由已经命中的缓存仍可能绕过上游鉴权；鉴权下载路由应关闭代理缓存，或使用正确的身份隔离 Key，并清理此前产生的缓存。
+
+`rewrite` 支持 `{resp.status_code}` 和 `{resp.header.Name}`，展开一次，不递归解释头值。结果必须是本地绝对路径，可带 query，最长 16 KiB；文件路径相对于目标根目录解析，沿用文件服务的路径保护。省略 `rewrite` 保留当前 URI。`method` 只接受 `GET`、`HEAD`，同时清除请求体；原 HEAD 请求配置 GET 时仍保持 HEAD。不指定 `method` 时保留原方法，但带请求体的请求必须可重放，否则返回 502。网关会尝试缓冲长度已知且小于 1 MiB 的请求体，受现有共享内存预算限制；不要依赖它重放大文件上传或未知长度的流式请求。单请求最多进行八次响应路由转发，超过返回 502。此能力不会缓冲上游响应体。
+
+这些选项写在 `sites/*.yaml`，不属于全局 `config.yaml`。运行 `litegate -example` 可生成 `05_response_processing.yaml`；通过 MCP 使用 `validate_site_config`、`save_site_config` 校验和保存完整 YAML。另见[站点配置手册](../03-configuration/site-config.md)。

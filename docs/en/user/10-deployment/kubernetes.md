@@ -63,7 +63,7 @@ kubectl -n litegate-system get pods
 kubectl -n litegate-system logs deploy/litegate | grep -i -E "error|forbidden"
 ```
 
-`/readyz` returns 200 only after every enabled Kubernetes resource has completed its first sync and routes are published. A Pod that stays unready usually lacks RBAC or a CRD. Fix the permissions or explicitly disable unused watches (for example `disable_tcp_route_watch: true`); do not hide the problem with longer probe delays.
+Initial discovery synchronization waits at most 60 seconds. Once synchronized, routes publish normally; at the deadline, available snapshots and local static configuration publish first. Incomplete Kubernetes caches are excluded until their initial sync finishes. A 200 from `/readyz` therefore does not mean every source has recovered: also inspect Dashboard source status and RBAC/CRD logs. Configuration/listener publication failures and unready Litemesh mTLS certificates or policies still produce 503. Fix permissions or explicitly disable unused watches (for example `disable_tcp_route_watch: true`).
 
 ### 2.4 Running outside a cluster (kubeconfig)
 
@@ -270,7 +270,8 @@ Helm reporting ready does not mean every replica has the new files. After a rele
 
 | Symptom | Check |
 |---|---|
-| Pod never becomes ready | 403/404 in the logs: add RBAC or disable unused watches |
+| Kubernetes routes remain missing | Inspect 403/404 logs, add RBAC or disable unused watches; startup timeout does not admit incomplete Kubernetes caches |
+| Pod remains unready | Check configuration/listener publication errors and Litemesh mTLS certificate/policy readiness |
 | Ingress has no effect | Does `ingressClassName` match `controller.ingressClass`? Are several installations in the cluster? |
 | HTTPRoute `Accepted=False` | parentRefs, the Gateway's `allowedRoutes` and the listener hostname |
 | `ResolvedRefs=False` | Does the backend Service/port exist? Is a ReferenceGrant missing for a cross-namespace reference? |

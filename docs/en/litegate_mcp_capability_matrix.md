@@ -1,43 +1,19 @@
 # LiteGate MCP Capability Matrix
 
+## Evidence and verification boundaries
+
+- Runtime status, recent requests and recent errors belong to the connected gateway instance and identify its PID. Empty buffers do not prove absence of traffic or errors; use `test_connection` to confirm the instance.
+- `get_recent_requests` returns JSON evidence with Trace ID and bounded IDS decisions, discovery/fallback, upstream attempts and response-hook results. Optional `trace_id` searches the retained window before applying `limit` (maximum 100); this is not historical log search. IDS forwarding permission does not prove backend or client-response success.
+- `save_gateway_config` preserves `***` values for existing sensitive mapping keys. Redacted secrets inside sequences or without a matching original field are rejected; supply real values or environment references. Do not match credentials by list position.
+- Saving or deleting configuration requests reload when a handler exists; it does not confirm successful activation. Verify runtime configuration and real traffic. Startup-only global settings still require restart.
+- `verify_stream` checks TCP connectivity without claiming listener ownership or successful forwarding. UDP remains unverified until a protocol-specific request/response is tested. Backend pools, SNI routing and SOCKS5 handshakes are not exercised.
+- `verify_site` performs one GET using normal DNS, which may reach another node. `lookup_route` is a dry run and does not execute IDS, authentication, ingress plugins, live endpoint selection or retries. With a cached snapshot, it lists whether each instance is a candidate and why not.
+
 LiteGate ships a built-in MCP (Model Context Protocol) server so AI assistants can read configuration, generate and validate sites, save and reload, publish and roll back releases, and troubleshoot. This page lists every tool currently exposed.
 
 ## Connecting
 
-LiteGate offers two transports with the same tool list. They differ in which process the AI talks to:
-
-| | stdio | SSE |
-|---|---|---|
-| How it starts | The AI client runs `litegate mcp -config <path>`, a separate process | The running gateway serves `/sse` on `mcp.port` |
-| Best for | Writing, validating and saving configuration locally | Managing a running gateway, remote troubleshooting |
-| Read/write, validation, site creation, release and rollback | Yes | Yes |
-| Runtime diagnostics (`get_recent_requests`, `get_recent_errors`, `get_gateway_status`, `list_active_tunnels`, `get_connect_status`, ...) | Reflect only the MCP process itself, not gateway traffic | Reflect the running gateway |
-| After saving | Files are written; the running gateway hot-reloads them | Files are written and the current gateway reloads |
-
-### stdio: local AI clients
-
-All logs go to stderr and stdout carries only JSON-RPC. If `config.yaml` does not exist, a default configuration and directories are generated.
-
-Relative paths such as `sites_dir`, `streams_dir` and `certs_dir` resolve against the **process working directory**, and AI clients usually do not start the process in the directory that holds `config.yaml`. Use absolute paths for these directories in `config.yaml`, or have the client start LiteGate in the configuration directory.
-
-Claude Code:
-
-```bash
-claude mcp add litegate -- litegate mcp -config /etc/litegate/config.yaml
-```
-
-Cursor (`.cursor/mcp.json`), Claude Desktop and other clients configured with JSON:
-
-```json
-{
-  "mcpServers": {
-    "litegate": {
-      "command": "litegate",
-      "args": ["mcp", "-config", "/etc/litegate/config.yaml"]
-    }
-  }
-}
-```
+LiteGate supports only the running gateway's SSE endpoint, so configuration management and runtime diagnostics target the same instance. Connect directly to `/sse` on `mcp.port`, or through the gateway's own `/mcp/sse` route.
 
 ### SSE: connect to a running gateway
 
@@ -51,7 +27,9 @@ mcp:
   public_url: ""                        # public URL when exposed through a reverse proxy, e.g. https://ops.example.com/mcp
 ```
 
-An empty `token` disables authentication, so always set one. `litegate -secret` prints a random value.
+Configure at least one `token`, `diagnose_token` or entry in `access_tokens`; without credentials all connections are rejected. Prefer a read-only `diagnose_token` for AI troubleshooting. `litegate -secret` prints a random value.
+
+Changing `enabled` or `port` prepares the replacement listener before retiring the existing one; a port conflict rejects the reload. Changing `public_url` while keeping an active listener on the same port requires a restart and is rejected during hot reload.
 
 Claude Code:
 
@@ -86,9 +64,6 @@ Once connected, describe what you need in plain language, for example:
 
 The AI follows the closed loops below: read the configuration guide, generate the configuration, check it with `validate_*`, review the diff with `preview_config_change`, then save and confirm with `verify_site`.
 
-### Litemesh MCP proxy
-
-With Litemesh enabled, LiteGate discovers MCP services registered in Litemesh and proxies their tools and resources, so AI clients only need to connect to LiteGate.
 
 ## Tool Capability Matrix
 
@@ -164,6 +139,7 @@ These tools cover authentication, release control, service tags, routing diagnos
 | Runtime diagnostics | `get_goroutine_profile` | Full goroutine dump for leak hunting |
 | Runtime diagnostics | `list_plugins` | List compiled-in plugins; same as `litegate plugins list` |
 | Certificates | `request_certificate` | Request a certificate via ACME immediately (manual management) |
+| Certificates | `replace_and_revoke_certificate` | Admin: activate a replacement, then revoke the old certificate selected by SHA-256 fingerprint |
 | Certificates | `inspect_on_demand_tls` | Inspect On-Demand TLS settings and mapped domains |
 | Connect/Forward | `get_connect_status` | Connect tunnel status: peers, sessions, domain ownership and conflicts |
 | Connect/Forward | `generate_connect_token` | Generate a Connect peer token, saved with mode 0600; never overwrites |

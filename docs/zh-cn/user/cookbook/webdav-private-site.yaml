@@ -1,0 +1,27 @@
+# 用此文件替换 sites/files.yaml；不要与同站点的其他示例同时加载。
+# 配套全局配置仍使用 file-actions-config.yaml，目录仍使用 ./shared。
+# 若其他 Serve/List 路由也指向此目录，也要为那些路由配置认证。
+# 使用前分别运行 litegate -hash '你的管理员密码' 和 litegate -hash '你的只读密码'，
+# 将输出的完整 bcrypt 哈希（不是原始密码）替换到下面的 users 中。
+site: "0.0.0.0"
+entrypoints: [web]
+https: false                 # 本机 HTTP 演示；对外使用时配置 HTTPS 入口。
+
+/dav:
+  webdav:
+    root: ./shared
+    web_ui: true             # 浏览器可使用目录页面，DAV 客户端仍使用相同 URL。
+    browse: false            # 禁止匿名浏览。
+    direct_download: false   # 禁止匿名下载。
+    show_hidden: false
+    read_only: true          # 默认只读，下面显式 rw 的账号可以写入。
+  auth:                      # auth 与 webdav 平级，不要写入 webdav 映射内部。
+    type: basic
+    realm: File Services
+    allow_anonymous: false
+    users:
+      admin: 'REPLACE_WITH_ADMIN_BCRYPT_HASH'
+      reader: 'REPLACE_WITH_READER_BCRYPT_HASH'
+    permissions:
+      admin: rw              # 上传、创建目录、覆盖、复制、移动和删除。
+      reader: ro             # 浏览和下载，不能写入。

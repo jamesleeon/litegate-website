@@ -5,6 +5,33 @@
 
 # 站点配置参考 (`sites/*.yaml`)
 
+## 当前 v2 标准写法与 MCP 校验
+
+站点根部治理字段是所有路由的默认值，根部动作只是兜底。只想治理兜底时，把策略和动作放在显式 `/` 路由里。优先使用路径键和 `match`，`rule` 只用于无法用它们表达的复杂条件。路径键下可以补充 Header、Query 等条件，但不能重复写 `match.path`、`match.path_prefix`；方法路径键也不能重复写 `match.method`。请求占位符是 `{...}`，模板是 `{{...}}`。
+
+新配置统一使用 `to`、`lb`、`health`、`circuit_breaker`、`file_server`、`path_prefix`、`allow_browse`、`servers_transport`，嵌套字段使用 `trip_threshold`、`insecure_skip_verify` 等 snake_case。旧别名仍兼容；MCP `validate_site_config` 和 `save_site_config` 的成功响应也会返回非阻断警告，不要把警告当作校验失败。保存保留提交的原文，不会自动格式化。
+
+整数时长字段支持 `30s`、`2m`，包括 PHP timeout/idle_timeout、熔断 timeout、session_ttl、max_age、flush_interval。整数仍保留原单位：通常为秒，但 flush_interval 是毫秒；无法精确表示的值会报错。`max_request_body_size: 20MB` 与 `1MiB` 均有效，整数仍表示字节；MB 为十进制，MiB 为二进制。
+
+按名引用可写 `/api: '@orders'`，`service: orders` 的值不带 `@`。JSON 数据应显式写成 `respond: {json: {...}}`，其中业务字段可以包含 status、body 或 null；不要依赖隐式 JSON 对象识别。门户使用 `publish_portal: true`，NATS 发布使用 `publish: topic`。`/api/*` 保留通配含义；按路径段前缀匹配使用 `/api`。
+
+公网域名遗漏 `https` 会给出警告。显式选择 `https: true` 或 `https: false`。`litegate fmt site.yaml` 只把旧别名改成标准名，`litegate fmt --write site.yaml` 原地改写；缩进、空行、注释和引号保持原样，布局交给编辑器处理。也支持 `_shared.yaml`；无文件参数时读取标准输入。
+
+```yaml
+site: app.example.com
+https: true
+services:
+  orders:
+    to: [localhost:8080, localhost:8081]
+    lb: {strategy: least_conn}
+    circuit_breaker: {trip_threshold: 4, timeout: 30s}
+max_request_body_size: 20MB
+/api: '@orders'
+/health:
+  respond: {json: {status: ok, body: null}}
+spa: ./www
+```
+
 ## Notify 简写与业务 JWT
 
 ```yaml
@@ -44,12 +71,14 @@ notify:
 
 为站点添加 Authelia 登录可直接写 `forward_auth: http://127.0.0.1:9091/api/authz/forward-auth`，与 `proxy` 平级。默认构建包含该纯 Go 插件，支持站点和路由简写、命名中间件及片段复用。完整步骤见 [Authelia / Forward Auth](../05-middleware/forward-auth.md)。
 
+`forward_auth` 对象支持 `address`、`uri`、`timeout`（默认 `5s`）、`request_headers`（默认 Cookie、Authorization、Accept）、`copy_headers`（默认 Remote-User、Remote-Groups、Remote-Name、Remote-Email）。头列表可写 YAML 数组或逗号分隔字符串，便于服务发现标签配置。`max_response_body_size` 默认 `1048576` 字节，必须为正整数，不支持 `-1`。仅对 2xx 和允许返回的拒绝/跳转状态检查正文，超限返回 401，读取失败返回 503，均不放行；其他状态直接返回 503，不读取正文。`forward_response_body: true` 可保留鉴权拒绝/登录跳转正文及 Content-Type，默认 false 时仍生成纯文本。只允许 2xx 放行，401/403 和有效的 302/303/307/308 返回客户端，其他状态转为 503；调用始终为不带业务请求体的 GET。新参数也接受标签中的数字/布尔字符串，忽略首尾空白，布尔字符串不区分大小写且只接受 true/false；不表示兼容全部 Traefik ForwardAuth 选项。
+
 > [!TIP]
 > 想直接找能复制的写法？先看 [常用场景案例](../cookbook/README.md)（反向代理、SPA、按路径分流、跨域、限流、跳转、常见报错等），每个案例都经过自动化测试。
 
 新建站点统一使用 `.yaml` 文件与顶层 `site:`，不再要求用户选择 Lite 或标准模式。`version: 2` 可省略；顶层 `site` 识别 v2，`domain` 识别旧标准，旧 `.lite.yaml` 域名映射继续兼容。同一文件的多个 YAML 文档必须使用相同格式。现有文件保持原写法，不需要迁移。
 
-AI 创建新配置时默认使用下面的 v2 写法；编辑已有配置时保留原格式。`litegate -t -config config.yaml` 通过统一 Loader 检查三种格式，无需新增迁移或检查命令。v2 的 `https` 缺省为 false，显式 true 或 false 优先，不自动启用 HTTPS；创建工具保留各自既有 HTTPS 行为。
+AI 创建新配置时默认使用下面的 v2 写法；编辑已有配置时保留原格式。`litegate -t -config config.yaml` 通过统一 Loader 检查三种格式。需要批量统一旧配置时，使用 `litegate config migrate --config config.yaml` 预览，添加 `--write` 备份并写入；支持文件及 Consul/LiteMesh KV，详见[配置迁移](config-migration.md)。v2 的 `https` 缺省为 false，显式 true 或 false 优先，不自动启用 HTTPS；创建工具保留各自既有 HTTPS 行为。
 
 ```yaml
 site: api.example.com
@@ -71,9 +100,9 @@ spa: ./dist
 
 - 静态文件用 `serve: ./public`，SPA 用 `spa: ./dist`。`respond: ok` 与 `redirect: https://example.com` 是单动作简写。
 - `proxy` 标量与列表始终是地址，逗号分隔多个地址。命名本地 Service 用 `service: orders` 或 `proxy: {service: orders}`，并在 services 定义；高级发现/连接参数可用 `action` 保留原内部字段，不能把发现名称直接写成 proxy 地址。
-- 精确路径、method/header/query/rule 等复合条件用 `routes` 列表与 `match`；路径键不能同时写 match。原 Action 的高级配置写在 `action` 下，由同一个内部模型处理。
+- 路径键默认按前缀匹配（`~/path` 不区分大小写），`=/path` 精确匹配单条路径；路径键的值可以是单条路由、代理地址字符串或路由列表，并可用 `match` 附加 `method`/`header`/`query`/`rule` 条件（`query` 支持 `*` 通配与前导 `~` 忽略大小写）。跨路径组合条件仍可用 `routes` 列表；原 Action 的高级配置写在 `action` 下，由同一个内部模型处理。
 - `use` 引用已定义中间件。站点 request_headers 只作用于代理，response_headers 作用于全部动作，路由同名值覆盖站点值。
-- 有子路由时，鉴权/限流等根路由处理写在显式 `/` 路由；全站中间件用站点 use。布尔 true 或字符串 "true" 的 strip_prefix 都要求前缀匹配。
+- 站点鉴权/限流等治理字段作为所有路由的默认值；只治理兜底时放在显式 `/` 路由。全站中间件用站点 use。布尔 true 或字符串 "true" 的 strip_prefix 都要求前缀匹配。
 - MCP `enable_jwt/apikey/oidc_for_site` 支持单文档 v2 与旧标准配置。v2 在 AST 上修改代理路由，保留注释与简写，重复调用不重复绑定；JWT/API Key 更新同名定义，类型冲突报错，OIDC 更新路由 remote_auth。静态/SPA 路由不会因本次操作被新增鉴权。旧 Lite 与多文档文件请使用完整 YAML 编辑、校验与保存。
 
 后续示例统一使用 v2；routes 和 action 是复杂场景的合法写法。
@@ -116,6 +145,17 @@ spa: ./www
 
 API 请求保留原路径转发给后端，其他路径由 SPA 处理。普通 `/api` 路径键也支持此简写；需要去掉前缀或添加路由配置时，改用映射形式（例如 `proxy` 加 `strip_prefix: true`）。
 
+`=/path` 表示精确路径匹配，路径键的值也可以写成路由列表，按附加条件分流；同路径且同优先级下，带条件的路由自动排在无条件兜底路由之前。`rewrite: /new_path` 是整条路径替换简写（不走正则与变量展开，保留原查询串）：
+
+```yaml
+site: example.com
+=/oauthcallback:
+  - match: {query: {state: "~new_*"}}
+    rewrite: /new_oauthcallback
+    proxy: new-oauth-service:8080
+  - proxy: old-oauth-service:8080
+```
+
 `file_server` 与 `serve` 等价，支持目录字符串或对象参数，也可用于路径键与 routes 列表。目录需要显式填写；同一路由不能同时写 file_server、serve、spa 或其他终结动作。Vue/React 的单页应用仍可使用 spa 简写。通用 `action: {type: file_server, root: ./public}` 同样编译为 serve。
 
 ```yaml
@@ -129,6 +169,27 @@ file_server: {root: ./www, index: index.html}
 /api:
   proxy: localhost:9001
 ```
+
+### HSTS（强制浏览器使用 HTTPS）
+
+HSTS 默认关闭。需要对整站统一下发策略时，在站点级配置 `hsts`：
+
+```yaml
+site: app.example.com
+https: true
+hsts:
+  max_age: 31536000
+  include_subdomains: false
+  preload: false
+proxy: localhost:8080
+```
+
+- `max_age` 必填，单位为秒，必须为非负整数。`include_subdomains` 和 `preload` 默认为 `false`。
+- 策略在最终响应头提交时生效，包括正常响应、认证失败、入口 IP 拦截、兜底 404 和自定义错误页；优先于路由或后端的同名头，最终只保留一个 HSTS 值。未匹配站点或不属于该站点入口的请求不应用策略。
+- 仅对 TLS 请求，或直接连接来自可信代理且 `X-Forwarded-Proto` 为单一 `https` 值的请求注入。普通 HTTP 不注入；已有的手写响应头、后端响应头仍按原有规则处理。`https: true` 的 HTTP → HTTPS 跳转与 HSTS 是独立配置。
+- 策略只允许写在站点级，不能按 URL 路径设置不同的浏览器 HSTS 策略。未配置 `hsts` 时，原有 `response_headers` 行为不变。静态站点与服务发现合并时，静态站点的显式策略优先。
+- 仅在所有子域名均支持 HTTPS 时开启 `include_subdomains`。`preload: true` 要求同时启用 `include_subdomains` 且 `max_age >= 31536000`；它只增加头指令，不会自动提交浏览器预加载名单，也不代表已满足全部预加载条件。
+- 撤销时先配置 `hsts: {max_age: 0}`，让客户端通过 HTTPS 收到撤销响应。直接删除配置不会清除浏览器已缓存的策略；预加载名单需要单独申请移除。
 
 ### PHP 网站（WordPress / Laravel）
 
@@ -157,7 +218,7 @@ php:
 
 PHP 备份文件以常见后缀识别：`.php~`、`.php.bak`、`.php.old`、`.php.orig`、`.php.backup`、`.php.save`、`.php.swp`、`.php.swo`、`.php.tmp`（不区分大小写），返回 404；隐藏文件仍由静态服务规则拦截。文件名中包含 `.php` 的普通静态资源，例如 `prism.php.min.js`、`syntax.php.css`，可正常访问。这些规则不识别所有可能的备份命名，部署时应将其他备份文件放在网站目录外。
 
-`php` 也能用在路径键或 `routes` 中，与其他动作一样每条路由只能配置一个终结动作。需要从 URL 去掉挂载前缀时，显式设置 `strip_prefix: true`；应用仍需支持该部署前缀。有子路由时，全站根动作的压缩等治理字段放在显式 `/` 路由下。
+`php` 也能用在路径键或 `routes` 中，与其他动作一样每条路由只能配置一个终结动作。需要从 URL 去掉挂载前缀时，显式设置 `strip_prefix: true`；应用仍需支持该部署前缀。站点压缩等治理字段是所有路由的默认值；仅治理兜底时才放在显式 `/` 路由下。
 
 **禁止上传目录执行脚本**：可在 `php` 下设置 `deny_scripts: [/wp-content/uploads]`。默认不禁止任何目录；设置后，目录内的 PHP 脚本、PATH_INFO 和目录 PHP 首页返回 403，图片等静态资源仍可访问。路径以 `/` 开头，相对于网站 `root`，按目录边界匹配且不区分大小写，`/wp-content/uploads-extra` 不会被误匹配。设置 `strip_prefix` 时，在去掉挂载前缀后检查；站内符号链接解析后的脚本位置也会检查。自定义 `try_files` 选中的脚本同样受此限制。
 
@@ -183,10 +244,10 @@ PHP 的静态文件与脚本都使用同一映射规则；默认根入口回退 
 
 合并规则：
 
-- 普通治理字段重复即报错，即使值相同；不深层合并 auth/cors 等对象，也不允许本地静默覆盖。
+- 本地普通治理字段覆盖导入的默认值；auth/cors 等对象整体替换，不深层合并。同层冲突和多个导入片段间的冲突仍会报错。
 - request_headers / response_headers 按大小写不敏感的头名合并；本地头值优先，多个同级导入片段声明同名头则报错。
 - 同一导入位置的 use 按引用顺序合并并去重。站点与路由的既有继承和重复引用校验规则继续适用。
-- 有子路由时，导入 cors/auth 等根路由治理也必须写在显式 `/` 路由下；站点级 use 和响应头可以继承。
+- 站点导入的 cors/auth 等治理同样作为所有路由的默认值；只治理兜底时写在显式 `/` 路由下。站点级 use 和响应头可以继承。
 
 原始文件保留 snippets/import 与注释，运行时使用独立的展开结果。错误保留片段定义行号，编译错误补充片段及引用位置。未使用的片段也检查字段、类型、引用和循环；业务语义仍在有效路由上校验。Loader 的 `ExpandSiteV2Document` 提供有效 AST 检视接口。
 
@@ -213,28 +274,28 @@ snippets:
 
 ### v2 后端与传输
 
-`proxy` 对象和命名 `services` 支持 `to`、`servers`、`discovery`、`resolver`、`timeout`、`retry`、`lb` / `loadbalancer`、`health` / `healthcheck`、`circuitbreaker`。`servers` 是 `to` 的同义词，两者不能同时配置；静态地址与 discovery 互斥。命名引用用 `service`。
+`proxy` 对象和命名 `services` 支持 `to`、`servers`、`discovery`、`resolver`、`timeout`、`retry`、`lb` / `load_balancer`、`health` / `health_check`、`circuit_breaker`。`servers` 是 `to` 的同义词，两者不能同时配置；静态地址与 discovery 互斥。命名引用用 `service`。
 
-`retry: 2` 等价于 `retry: {attempts: 2}`；`health: /health` 等价于 `healthcheck: {path: /health}`；`lb: least_conn` 等价于 `loadbalancer: {strategy: least_conn}`；`discovery: orders` 等价于 `discovery: {name: orders}`。health/healthcheck、lb/loadbalancer 不能同时配置。除这些别名外，对象参数沿用服务标签的层级。
+`retry: 2` 等价于 `retry: {attempts: 2}`；`health: /health` 等价于 `health_check: {path: /health}`；`load_balancer: {strategy: least_conn}` 等价于 `load_balancer: {strategy: least_conn}`；`discovery: orders` 等价于 `discovery: {name: orders}`。health/health_check、lb/load_balancer 不能同时配置。除这些别名外，对象参数沿用服务标签的层级。
 
-传输在顶层 `transports` 定义，通过后端 `loadbalancer.serverstransport` 引用；后端不支持 `transport` 键。
+传输在顶层 `transports` 定义，通过后端 `load_balancer.servers_transport` 引用；后端不支持 `transport` 键。
 
 ```yaml
 site: shop.example.com
 transports:
   mesh:
-    tls: {enabled: true, insecureskipverify: false}
+    tls: {enabled: true, insecure_skip_verify: false}
 services:
   orders:
     to: ['https://127.0.0.1:8080']
     timeout: 500ms
     retry: 2
     health: /health
-    loadbalancer: {strategy: least_conn, serverstransport: mesh}
+    lb: {strategy: least_conn, servers_transport: mesh}
 /orders:
   service: orders
 /api:
-  proxy: {to: 'localhost:8080', timeout: 2s, retry: 2, lb: least_conn, health: /health}
+  proxy: {to: 'localhost:8080', timeout: 2s, retry: 2, lb: {strategy: least_conn}, health: /health}
 ```
 
 ### 旧标准字段与 v2 对照
@@ -289,6 +350,8 @@ routes:
     proxy: ["127.0.0.1:8080"]
 ```
 
+命名 `strip_prefix` 中间件与代理动作的 `strip_prefix` 在实际移除前缀后都会生成 `X-Forwarded-Prefix`；连续移除以逗号连接各前缀。不可信客户端提供的同名头会被清除，已配置可信代理提供的前缀可被保留。剩余路径的编码和查询参数保持原有处理。默认按路径段边界移除：`/api` 不会移除 `/api-v2` 的开头，根前缀 `/` 不执行移除、不新增前缀头。命名中间件另支持 `config.match_mode: raw`：`/api` 可将 `/api-v2` 改为 `/-v2`，根前缀 `/` 也会记录前缀头。Traefik 标签翻译会自动选择该模式，代理动作的 `strip_prefix` 仍按路径段匹配。不必额外配置同名前缀头。
+
 `connect_override` 用于把现有 Cloud Site 零中断迁移到 LiteGate Connect。它只接受
 `connect.server.peers` 中已配置的 Peer 名称，并且只能用于精确 DNS 域名；通配域名会在加载时
 拒绝。配置授权后，本地路由会继续工作，直到指定 Peer 注册同名域名；接管后即使 Peer 离线也
@@ -304,6 +367,7 @@ routes:
 | `https` | bool | 可选。HTTP 自动跳转 HTTPS |
 | `description` | string | 可选。站点描述 |
 | `disable_trace_id` | bool | 可选。禁用响应头 `X-Trace-Id` |
+| `allow_tag_override` | bool | 可选，默认 `false`。允许服务标签接管本站点已声明的路径；仅在信任所有可注册服务的来源时开启 |
 | `tls` | object | 可选。自定义付费 TLS 证书配置结构体 |
 | `tls.enabled` | bool | 启用自定义证书时必填。是否启用该站点的自定义 TLS 证书配置 |
 | `tls.cert_file` | string | 启用自定义证书时必填。付费证书的物理文件路径 (e.g. `./certs/example.crt`) |
@@ -534,13 +598,17 @@ action:
 | `retry_on_status` | int[] | 可选。触发故障转移与重试的上游 HTTP 状态码列表（如 `[502, 503, 504]`） |
 | `retry_methods` | string[] | 可选。允许触发重试的 HTTP 方法列表（如 `["GET", "HEAD"]`，默认仅允许幂等方法） |
 | `passive_failure_status` | int[] | 可选。计入被动熔断健康度与异常节点剔除的状态码列表（如 `[500, 502, 503, 504]`） |
-| `xff_mode` | string | 可选。X-Forwarded-For 传递模式：`transparent` (完全透传) 或 `boundary` (边界清洗) |
+| `passive_health` | object | 可选。覆盖全局 `passive_health`：`consecutive_failures`、`base_ejection_time`、`max_ejection_time`、`ejection_reset_time`，以及 `unhealthy_latency`（响应头超过该时长即计为一次失败）。未写的字段沿用全局值；同一后端被多个路由共享时，以记录失败的路由参数为准 |
+| `xff_mode` | string | 可选。X-Forwarded-For 传递模式：`boundary`（默认，重置不可信对端发送的 XFF）或 `transparent`（显式保留来访转发链并追加直连对端） |
 | `disable_chunked` | bool | 禁用 chunked 传输；缓冲请求体计算长度，超过 2 MiB 返回 413 |
 | `lb_policy` | string | 负载均衡策略。支持 `round_robin` (轮询，默认)、`ip_hash` (源IP哈希)、`weighted` / `weighted_round_robin` (平滑加权轮询，同一算法的别名)、`p2c` (先比较活跃请求数，再比较延迟的双候选选择)、`least_conn` (最少活跃请求数，同负载时随机均匀选择)、`cookie` (会话保持) 或已注册的插件策略 |
 | `prefer_h2` | bool | 优先 HTTP/2 |
 | `upstream_client` | string | 默认跟随全局 `http.upstream_client`（默认 `fast`：明文 HTTP/1.1 后端走同步连接池，其他自动用标准客户端）；`standard` 关闭；路由上写 `fast` 为严格模式。见下文 |
 | `mtls` | bool | 启用 mTLS |
 | `flush_interval` | int | 刷新间隔；`-1` 表示即时刷新 |
+| `stream_timeout` | int | 可选。升级连接（WebSocket 等）建立后的最长存活时间，单位秒，支持 `1h`；默认 0 = 不限 |
+| `stream_idle_timeout` | int | 可选。升级连接双向都没有数据超过该时长即关闭，单位秒，支持 `5m`；默认 0 = 不限 |
+| `replay_chunked_body` | bool | 可选。缓冲未知长度（chunked，或 HTTP/2、HTTP/3 无 Content-Length）的小请求体，使重试、镜像和 `handle_response` 可以重放；上限沿用 `retry_max_body_bytes`（默认小于 1 MiB），超限的请求体照常流式转发但不重放。gRPC、升级连接和带 Trailer 的请求不缓冲。默认关闭 |
 | `gray_weight` | int | 可选。当前灰度发布的流量占比权重 (0 - 100) |
 | `log_level` | string | 可选。该路由的访问日志级别覆盖 (`none` / `error` / `warn` / `info` / `debug`)，对所有 action 类型生效 |
 | `enable_tracing` | bool | 可选。该路由的边缘 Span 必定采样上报（不受 `sample_ratio` 影响），需全局 `tracing.enabled` |
@@ -593,11 +661,32 @@ action:
 
 ---
 
+### 请求改写
+
+命中的路由在安全中间件和动作执行前改写请求。依次执行 `strip_prefix`、`strip_suffix`、主路径规则或静态路径替换、`path_steps` 中的每条规则、查询参数改写和方法改写。剥离值使用解码后的文本。前缀须以 `/` 开头并按完整路径段匹配，后缀也支持 `.html` 等扩展名。`path_steps` 的目标可以是 `v2` 等片段，也可用空字符串删除匹配内容。主 `path` 规则未命中时跳过整组改写。某条 `path_steps` 规则未命中时继续执行后续步骤。
+
+规则使用 Go 正则匹配解码后的路径。目标支持 `$1` 等捕获组和 `{header.X-Tenant}`、`{query.id}` 等请求变量。复制的捕获内容保留原 URL 编码，包括 `%2F`。变量值按路径段数据转义。`.`、`..` 或因变量为空而产生的空路径段会返回 HTTP 400。查询参数模板引用主路径规则第一次命中的解码捕获组。
+
+`method` 支持 `GET`、`HEAD`、`POST`、`PUT`、`PATCH`、`DELETE` 和 `OPTIONS`。方法改为 `GET` 或 `HEAD` 时清除请求体及其内容和传输相关请求头。
+
+```yaml
+rewrite:
+  method: GET
+  strip_prefix: /api
+  strip_suffix: /legacy
+  path:
+    pattern: '^(/.*)$'
+    target: '/tenants/{header.X-Tenant}$1'
+  path_steps:
+    - pattern: '^/tenants/'
+      target: '/projects/'
+```
+
 ### 新旧服务并行迁移（MCP/AI 必须遵守）
 
-`rewrite` 不等价于 Nginx `rewrite ... last`：它只修改已命中 route 中发送给上游的路径，不会再次匹配其他 route，也不能用来切换 upstream。
+路由选择基于原始请求。`rewrite` 在已命中的路由内更新请求。
 
-当用户要求“老服务不停，按 query/header 把部分流量迁到新服务”时，AI 必须生成两条 proxy route：高优先级条件 route 直接指向新服务，低优先级兜底 route 保留老服务。不得声称 rewrite 会跳转到新 route。
+当用户要求“老服务不停，按 query/header 把部分流量迁到新服务”时，AI 必须生成两条 proxy route：高优先级条件 route 直接指向新服务，低优先级兜底 route 保留老服务（也可用 `=/oauthcallback` 路由列表简写，同路径同优先级下带条件路由会自动排在无条件兜底之前）。不得声称 rewrite 会跳转到新 route。
 
 ```yaml
 site: example.com
@@ -952,7 +1041,7 @@ auth:
   type: basic
   realm: "LiteGate"
   users:
-    admin: "<sha256>"
+    admin: "<bcrypt>"  # Basic 和 SSO 均使用 litegate -hash 生成的哈希
   permissions:
     admin: "rw"
   secret: ""
@@ -1016,7 +1105,7 @@ site: api.example.com
 | `options` | 插件定义的字符串参数，不是内核内置业务规则 |
 | `header_projection` | `allowed_headers` 控制可注入下游的可信 Header |
 
-IDS 在动作前执行，适用于 proxy、respond、serve 等动作。只有 proxy 消费发现实例筛选决策；插件不能替换路由选定的 Service。默认入口已内置注册 `openapi-md5`；升级到包含该插件的二进制即可使用。开发和运行时细节见 [IDS Provider 指南](../../ids-provider-plugin-guide.md)。
+IDS 在动作前执行，适用于 proxy、respond、serve 等动作。只有 proxy 消费发现实例筛选决策；插件不能替换路由选定的 Service。`openapi-md5` 默认不编译，需使用 `go build -tags openapi_md5 ./cmd/litegate` 显式启用。开发和运行时细节见 [IDS Provider 指南](../../ids-provider-plugin-guide.md)。
 
 `remote_auth` 使用全局 `auth_providers` 中的 OIDC / OAuth2 Provider，支持 `enabled`、`provider`、`callback_path`、`enforce`、`inject_claims`、`default_redirect_back` 和 `fail_policy`。保留的 `sign_method` 字段不能作为 MD5 插件已内置的依据。
 
@@ -1036,7 +1125,7 @@ IDS 在动作前执行，适用于 proxy、respond、serve 等动作。只有 pr
 - `Header("Key")` 或 `Header("Key", "Value")`: 请求头存在性或值匹配。
 - `HeaderRegexp("Key", "Pattern")`: 请求头正则匹配。
 - `Query("Key")` 或 `Query("Key", "Value")`: 查询参数存在性或值匹配。
-- `QueryRegex("Key", "Pattern")`: 查询参数正则匹配。
+- `QueryRegex("Key", "Pattern")` / `QueryRegexp("Key", "Pattern")`: 查询参数正则匹配（后者为 Traefik 风格别名）；缺失或重复查询参数不匹配。
 - `Cookie("Name")` 或 `Cookie("Name", "Value")`: Cookie 存在性或值匹配。
 - `CookieRegex("Name", "Pattern")`: Cookie 正则匹配。
 - `CookiePrefix("Name", "Prefix")` / `CookieSuffix("Name", "Suffix")`: Cookie 前缀/后缀匹配（亦支持 `CookieIPrefix`/`CookieISuffix` 忽略大小写匹配）。
@@ -1211,3 +1300,169 @@ litegate.http.services.orders.circuitbreaker.failureratio=0.5
 ```
 
 通过 MCP 生成时，先读取 `get_config_guide(topic="traffic")`，再运行 `preview_service_tags`：修复所有 error，确认 warning 后应用。YAML 配置先运行 `validate_site_config`，再运行 `save_site_config`。
+
+## 动静混合：文件不存在时交给后端
+
+`serve.fallback` 引用同站点内的命名内部路由，名称可带 `@`。目标声明 `internal: true`，使用 `proxy` 或 `service` 动作，不参与外部路径匹配，也不接受 `match` 条件。
+
+```yaml
+site: example.com
+routes:
+  - name: backend
+    internal: true
+    proxy: http://127.0.0.1:8080
+  - match: /
+    serve:
+      root: ./public
+      fallback: '@backend'
+```
+
+GET/HEAD 优先返回本地文件或目录首页；文件不存在、目录缺少首页时交给后端。其他方法（包括 POST 和 OPTIONS）直接交给后端。fallback 转交的是源路由处理后的请求，不会恢复改写前的路径和查询参数。源路由的 `rewrite`（包括路径和查询参数改写）会带到后端：例如 `/old/x` 改写为 `/new/x` 后，后端收到 `/new/x`。方法和请求体遵循源路由的 `rewrite.method` 策略。动作级 `strip_prefix` 只影响本地文件映射。目标路由执行完整中间件链，可显式配置自己的改写、认证和访问限制。
+
+后端响应使用目标路由的 `error_pages` 配置：未声明时使用站点映射，显式列表整表覆盖，`[]` 关闭替换。源 serve 路由的错误页覆盖不会传递给目标路由。
+
+
+权限错误、隐藏文件和越界符号链接不会触发回退。目录存在首页时保留末尾斜杠规范化跳转；缺失 favicon 交给后端。fallback 仅支持本地目录，不能与 `spa`、`try_files`、`browse`、`file`、Markdown、KV、存储插件或 `not_found_file` 混用。URI 内部重定向继续使用 `try_files`。
+
+## 按状态码返回 JSON 或文本
+
+全局、站点和路由均可配置 `error_pages`。每项指定 `status` 列表，并在 `template`、`body` 和 `route` 中选择一项。站点和路由可用 `route: '@fallback'` 分发给同一站点的命名内部路由。目标动作及中间件决定最终响应和状态码。分发使用 GET 或 HEAD，丢弃原请求体，并且只执行一次。目标模板动作可读取 `.RouteError.Status`、`.RouteError.StatusText`、`.RouteError.Message` 和 `.RouteError.Route`。
+
+规则按声明顺序匹配。同一状态码的条件规则写在无条件兜底之前。`match` 支持规则表达式，Site V2 也支持 `match: '@api'` 这样的命名匹配器。站点规则优先于全局规则。路由显式声明列表时会替换继承的规则，`[]` 可关闭拦截。全局正文和模板规则也可覆盖路由器入口拒绝。内部错误路由需要已通过入口检查的站点。
+
+`body` 为静态正文，默认类型为 `text/plain; charset=utf-8`。`template` 默认渲染 HTML。两者均保留原状态码。JSON 模板需设置 `content_type: application/json`，使用 `{{ json .RequestID }}` 和 `{{ json .Path }}` 对字符串字段进行 JSON 编码，也可读取 `.Status` 和 `.TraceID`。模板文件在配置加载时读取并编译，文件编辑后需重新加载配置。
+
+```yaml
+site: example.com
+error_pages:
+  - status: [502, 503, 504]
+    body: '{"code":503,"message":"Maintenance"}'
+    content_type: application/json
+routes:
+  - match: /api
+    error_pages: []
+    proxy: http://127.0.0.1:8080
+  - match: /
+    proxy: http://127.0.0.1:8080
+```
+
+路由未配置时使用站点映射；配置后整表覆盖，`[]` 关闭该路由的替换。配置后，匹配的上游 HTTP 错误响应和网关产生的相应错误均可替换，无需额外开启拦截开关。`on_error` 仍用于动作执行故障降级，不等同于上游返回的任意错误状态。
+
+HTML `template` 延续浏览器/纯文本请求筛选，并放行 HTMX；显式 `body` 对 JSON/API 和 HTMX 请求也生效。WebSocket 升级、SSE 和已提交响应不替换。替换会清除旧长度、编码及资源校验头，并设置 `Cache-Control: no-store`；HEAD 不发送响应体。全局 404 映射也支持 `body`，用于未匹配站点或未被站点 404 映射覆盖的请求。
+
+## 按扩展名匹配
+
+`match.ext` 接受一个扩展名或非空列表，如 `js` 或 `[js, css, .png]`。条目之间为 OR，与其他条件为 AND，支持命名 matcher 和路径键上的附加条件。匹配解码后 URL 路径的最后一个扩展名，忽略大小写和可选的前导点，不检查查询参数、磁盘文件或响应类型。`/app.js/` 不命中；复合后缀 `tar.gz` 使用现有 `path` 通配符或 `rule`。
+
+```yaml
+site: static.example.com
+routes:
+  - match: {ext: [js, css, png]}
+    response_headers: {Cache-Control: 'public, max-age=3600'}
+    serve: ./public
+serve: ./public
+```
+
+扩展名不能包含路径、通配符或正则。它只是路由条件，缓存策略仍需结合资源版本和实际处理动作。复杂路径继续用 `PathRegexp`；路径替换捕获组继续用 `rewrite.path.pattern/target` 的 `$1`，路由匹配捕获组不会自动传给动作。
+
+## 客户端 IP 条件
+
+`match.client_ip` 接受一个 IPv4/IPv6 地址、CIDR，或非空列表。列表内 OR，与其他条件 AND，支持命名 matcher 与路径键上的附加条件。非法地址和空列表在加载时拒绝；网段会规范化、排序并去重。
+
+<!-- case: client-ip-office -->
+```yaml
+site: example.com
+matchers:
+  office: {client_ip: [10.0.0.0/8, '2001:db8::/32']}
+routes:
+  - match: ['@office', {prefix: /api}]
+    proxy: localhost:8081
+proxy: localhost:8080
+```
+
+语义与 `ClientIP()` 相同：使用网关入口按可信代理规则解析的客户端地址；无入口信息时使用连接对端地址，不直接读取或信任客户端提供的 X-Forwarded-For。这不是连接对端专用的 `remote_ip` 别名。MCP `lookup_route` 模拟时可传 `client_ip`。
+
+IP 条件不匹配时仍可能落入其他路由。只允许某网段访问时，需配置明确的拒绝兜底或现有访问控制。
+
+## 默认请求头与响应头
+
+`request_headers` 和 `response_headers` 支持 `"?Header-Name": value`，仅在字段不存在时设置默认值；已有空值也算存在，字段名不区分大小写。响应默认值在最终响应头提交时判断，因而保留上游自己的值，不在 100/103 等临时响应上提前生效。
+
+```yaml
+site: example.com
+request_headers:
+  "?X-Environment": production
+response_headers:
+  "?Cache-Control": public, max-age=300
+  "?X-Frame-Options": SAMEORIGIN
+proxy: localhost:8080
+```
+
+同一映射内的 `Name`、`?Name`、`-Name` 冲突会报错。路由按底层字段名覆盖站点设置（含删除和默认操作）；本地片段覆盖遵循相同规则。命名 headers 中间件也支持 `request.?Name`、`response.?Name`。响应头通过既有中间件链从内向外提交；跨独立中间件的操作仍按该顺序执行。
+
+## HTTP 健康检查断言
+
+服务 `healthcheck.status` 是期望的精确 HTTP 状态码；`healthcheck.body` 是响应体必须包含的字面子串，不是正则。两者同时配置时必须同时满足。省略 status 继续接受 200–399；body 省略或空字符串时不检查响应体。
+
+```yaml
+site: example.com
+services:
+  app:
+    to: localhost:8080
+    healthcheck:
+      path: /healthz
+      interval: 10s
+      timeout: 2s
+      status: 200
+      body: '"status":"UP"'
+service: app
+```
+
+断言只适用于 HTTP/HTTPS 探针，TCP/gRPC 配置会报错。配置断言并不隐式启用未启用的探针，继续使用现有 path/enabled 规则。响应体最多读取 64 KiB；读取失败、超限或超时均视为不健康，timeout 覆盖响应头及响应体读取。重定向继续沿用现有客户端行为，断言判断最终收到的响应。不同断言使用独立健康状态，并继续遵守原有成功/失败次数阈值。服务标签同样支持 `healthcheck.status` 和 `healthcheck.body`；通用 proxy 动作用 `health_check.status/body`。
+
+HTTP/HTTPS 探针还支持 `method`（默认 GET，例如 `HEAD`）和 `headers`（每次探测附带的请求头，最多 32 个；`Host` 用于设置探测的主机名）。服务标签写作 `healthcheck.method` 和 `healthcheck.headers.<Name>`。各探测目标在配置的 `interval` 上下浮动 10%，避免大量目标同时探测。
+
+
+## 代理响应处理：头替换与内部路由
+
+`response_header_replacements` 和 `handle_response` 是站点代理路由选项，也支持 `service`，不放在全局 config.yaml。通过 MCP 使用 `validate_site_config` 校验，再用 `save_site_config` 保存完整 YAML；快捷创建工具无需新增必填参数。
+
+`litegate -example` 会生成 `05_response_processing.yaml`。完整的执行顺序、缓存行为、请求体重放限制和占位符说明见[代理响应处理](../04-actions/proxy.md)。源代理缓存填充会在命中时中止；已有缓存仍可能在请求到达上游前命中，鉴权下载应关闭缓存或正确隔离身份。这里缓冲的可能是待重放的请求体，不是上游响应体。
+
+头替换按声明顺序、逐个头值执行，多个 Set-Cookie 保持为独立值。`search` 必须是非空合法正则。
+
+`handle_response` 对上游原始状态码和响应头应用第一条命中的规则。`status` 可混用具体状态码和状态码段，例如 `[201, 4xx]`，命中任意一项即可。每个配置的响应头都必须匹配，多值头命中任意一个值即可。`*` 匹配头存在，`text/html*` 使用通配符，`regex:` 使用正则，`literal:` 可精确匹配含特殊语法的字符串。
+
+配置 `route` 时，目标须为具名 `internal: true` 路由，且无匹配条件。`rewrite` 可引用 `{resp.status_code}`、`{resp.status_text}`、`{resp.header.Header-Name}`，结果须为本地绝对路径。目标路由的 respond 正文和头配置也可引用这些变量。模板可读取 `.UpstreamResponse.Status`、`.UpstreamResponse.StatusText`、`.UpstreamResponse.Header`。`copy_headers: [Content-Disposition, X-Request-ID]` 可复制指定响应头，目标路由仍可覆盖这些值。逐跳头、Content-Length 和 Content-Encoding 会跳过。可选的 `method` 支持 GET 和 HEAD，原始 HEAD 保持 HEAD。最多转发 8 次。
+
+省略 `route` 并配置 `replace_status`、`response_headers` 或两者，即可修改响应并流式转发原上游响应体。条件响应头支持 `res_headers` 的操作，也可引用原始 `{resp.*}` 值。两种模式下，命中后都会中止源路由的代理缓存填充。
+
+每次代理尝试选定实例后，`host`、`request_headers` 和 `upstream_rewrite` 都可引用 `{upstream.hostport}`、`{upstream.host}`、`{upstream.port}`、`{upstream.address}`、`{upstream.scheme}`、`{upstream.id}` 和 `{upstream.meta.KEY}`。`hostport` 是上游 URL 的主机及显式端口，`port` 在可用时提供协议默认端口，`address` 是实例的网络地址。例如 `host: '{upstream.hostport}'` 会向每个 HTTPS 源站发送对应的 HTTP Host，TLS 使用所选实例的身份。`request_headers.Host` 同样设置出站 Host。`upstream_rewrite` 使用本地绝对路径替换出站路径。模板未包含 `?` 时保留原查询串。`upstream_rewrite: '/objects/{upstream.id}?source={upstream.host}'` 则同时替换路径和查询串。
+
+`upstream_rewrite` 中，`{path}` 和 `{original_path}` 等完整路径变量保留已有的路径编码。路径中的其他变量按路径组件转义，查询串中的变量按查询值转义。重写结果包含点路径段，或变量产生空路径段时，返回 HTTP 400。
+
+下面的下载示例要求上游先完成鉴权，私有目录仅通过内部路由访问。
+
+```yaml
+# Example 5: Authorized downloads routed from an upstream response
+# The backend must authorize the request before returning X-Accel-Redirect.
+# Its value must be a local absolute path, e.g. /report.pdf.
+site: "downloads.example.com"
+https: false
+routes:
+  - name: private-files
+    internal: true
+    serve:
+      root: "./private"
+  - match: /
+    proxy: "127.0.0.1:8080"
+    response_header_replacements:
+      - header: Set-Cookie
+        search: '(?i)(;\s*Domain=)backend\.example\.com'
+        replace: '${1}downloads.example.com'
+    handle_response:
+      - headers: {X-Accel-Redirect: '*'}
+        route: '@private-files'
+        rewrite: '{resp.header.X-Accel-Redirect}'
+        method: GET
+```

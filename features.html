@@ -38,15 +38,27 @@
 <h1>一个网关，<br>
 <em>能做哪些事？</em>
 </h1>
-<p class="features-lead">网站托管、应用代理、服务发现与跨网络连接。<br>从入口到后端，把每一项能力说清楚。</p>
+<p class="features-lead">发布网站和 API，让服务自动上线，按业务身份选择后端。<br>从你要解决的问题开始，再查每一项功能与使用条件。</p>
 <div class="feature-stats">
 <span>
-<strong>56</strong> 项功能</span>
+<strong>58</strong> 项功能</span>
 <span>
 <strong>10</strong> 个类别</span>
 
 </div>
 </div>
+<section class="scenario-section" aria-labelledby="scenario-title">
+<h2 id="scenario-title">你想用 LiteGate 做什么？</h2>
+<div class="scenario-grid">
+<a class="scenario" href="#web"><h3>发布网站与前端</h3><p>静态站、SPA、Markdown 和 PHP/FastCGI；把同站点的 API 转给应用。</p></a>
+<a class="scenario" href="#proxy"><h3>管理 API 与后端流量</h3><p>HTTP/gRPC/WebSocket 代理，搭配健康检查、重试、熔断和缓存。</p></a>
+<a class="scenario" href="#discovery"><h3>让服务上线后自动可访问</h3><p>从容器、Kubernetes 或注册中心发现实例，用标签和平台资源发布路由。</p></a>
+<a class="scenario" href="#ids-routing"><h3>按租户身份选择集群</h3><p>IDS 插件给出实例硬边界、版本偏好和主体限额，网关统一执行。</p></a>
+<a class="scenario" href="#network"><h3>发布内网服务或访问私有资产</h3><p>Connect 发布内网服务；Forward 把获准的数据库、Redis、SSH 映射到本机。</p></a>
+<a class="scenario" href="#ids-diagnostics"><h3>查清请求到底去了哪里</h3><p>按 Trace ID 查看路由、IDS 原因、实例筛选、回退、重试与最终响应。</p></a>
+</div>
+<p class="feature-scope">内置功能仍需按配置启用；身份服务、注册中心、Redis、NATS 等按场景另行接入。自定义 IDS 需要业务 Provider。<a href="docs/zh-cn/features.md">查看完整场景清单、条件与边界 →</a></p>
+</section>
 <div class="feature-tools" hidden>
 <label for="feature-search">查找功能</label>
 <input id="feature-search" type="search" placeholder="搜索功能、协议或使用条件…" autocomplete="off">
@@ -60,9 +72,10 @@
 <option>需外部服务</option>
 <option>需后端</option>
 <option>扩展能力</option>
+<option>实验性</option>
 </select>
 <button id="reset-filters" type="button">重置</button>
-<p id="feature-count" role="status" aria-live="polite">共 56 项功能</p>
+<p id="feature-count" role="status" aria-live="polite">共 58 项功能</p>
 </div>
 <div class="features-layout">
 <aside class="category-nav">
@@ -171,7 +184,7 @@
 <h3>反向代理缓存</h3>
 <span class="badge">按配置启用</span>
 </div>
-<p>代理响应缓存具有内存与磁盘容量控制、请求合并及重新验证逻辑；缓存行为由策略配置控制。</p>
+<p>本地或显式 Redis 后端的响应缓存、重新验证和清理；支持写成功后失效指定路由缓存。共享缓存需外部 Redis，缓存对象、身份隔离和 Vary 有明确限制。</p>
 </article>
 <article class="feature">
 <div class="feature-title">
@@ -285,7 +298,11 @@
 <h3>动态 DNS</h3>
 <span class="badge">需外部服务</span>
 </div>
-<p>包含阿里云、Cloudflare、腾讯云、华为云提供商实现；记录更新与清理由配置和记录归属控制。</p>
+<p>同步 A/AAAA 并发布多节点地址；默认包含阿里云、腾讯云和 Cloudflare，其他服务商需对应插件。可写 TXT 不代表可管理 A/AAAA 或 HTTPS 记录。</p>
+</article>
+<article class="feature">
+<div class="feature-title"><h3>DNS 凭据与密文配置</h3><span class="badge">按配置启用</span></div>
+<p>使用环境变量、文件、enc:// 密文、CredKeeper 或 Vault 引用 DNS 凭据，减少配置明文。远程服务需单独部署和授权；网关运行时仍需使用凭据。</p>
 </article>
 </div>
 </section>
@@ -337,12 +354,12 @@
 </div>
 <p>对 URL 查询、路径及部分请求头匹配 SQL 注入、XSS、路径穿越和命令注入规则，并提供扫描防护。此处不宣称 OWASP CRS 兼容或完整请求体检测。</p>
 </article>
-<article class="feature">
+<article class="feature" id="ids-routing">
 <div class="feature-title">
-<h3>IDS 请求与响应钩子</h3>
+<h3>IDS 业务身份与租户选路</h3>
 <span class="badge">扩展能力</span>
 </div>
-<p>支持请求检查、响应检查与治理决策，可接入 Go IDS 提供商；具体检测能力取决于提供商实现。</p>
+<p>业务 Provider 验证身份后，返回放行/拒绝、实例硬边界、版本偏好和主体 QPS；可选响应回调联动登录/刷新/退出。需实现租户映射，不直接切数据库，也不是网络入侵检测。<a href="ids.html">架构与选型</a></p>
 </article>
 </div>
 </section>
@@ -502,6 +519,10 @@
 </div>
 <p>处理追踪上下文，批量向收集器导出 OTLP/HTTP JSON。需配置收集端；并非 OTLP/gRPC 导出。</p>
 </article>
+<article class="feature" id="ids-diagnostics">
+<div class="feature-title"><h3>IDS 决策链路与最终上游</h3><span class="badge">按配置启用</span></div>
+<p>在 Logs 按 Trace ID、插件、路由或上游筛选真实请求，展开原因码、合并后的 Selector/Meta、候选数量、回退、每次上游尝试和最终状态。诊断不复制 Token、请求体或私有 State。</p>
+</article>
 <article class="feature">
 <div class="feature-title">
 <h3>MCP 管理与诊断</h3>
@@ -544,13 +565,6 @@
 <span class="badge">扩展能力</span>
 </div>
 <p>公开 action、中间件、负载均衡、DNS、发现与 IDS 等接口。自定义插件须实现并注册后重新构建；接口存在不代表所有第三方服务已接入。</p>
-</article>
-<article class="feature">
-<div class="feature-title">
-<h3>WASM IDS</h3>
-<span class="badge">可选构建</span>
-</div>
-<p>基于 wazero 加载 IDS WASM 插件并支持目录监视。必须使用 -tags wasmids 构建，再启用 ids_wasm 配置；默认构建不含运行时。</p>
 </article>
 </div>
 </section>

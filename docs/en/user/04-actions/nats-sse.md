@@ -92,9 +92,9 @@ Historical delivery requires a separate JetStream consumer and persistent event 
 
 ## Reloads and invalid events
 
-Any configuration reload creates a new action generation; delayed cleanup normally closes old SSE streams after 15 seconds. Events during reconnect may be lost; refresh application state. Each connection sends a random retry of 2000–8000 milliseconds. Streams are not retained across generations, and admission quotas are shared across generations within one process.
+When a reload replaces the NATS action, the old generation is signaled immediately to end its SSE streams. Final connection pool cleanup starts after the 15-second grace period and after active requests finish. Refresh application state after reconnecting to account for missed online messages. Each connection sends a random retry of 2000–8000 milliseconds. Admission quotas are shared across generations within one process.
 
-Buffer bytes count encoded SSE frames. A single frame exceeding the entire budget is discarded as input error; accumulated backlog still disconnects slow clients. `litegate_nats_sse_dropped_events_total` counts discards per subscriber with reason invalid_payload or frame_too_large. Empty payloads retain a data field and deliver an empty string event. Conflicting tenant quotas across routes return HTTP 500 at request time; cross-route load validation is not implemented.
+Buffer bytes count encoded SSE frames. A frame exceeding the entire budget is discarded. Accumulated backlog can disconnect slow clients. `litegate_nats_sse_dropped_events_total` counts discards per subscriber with reason invalid_payload or frame_too_large. Empty payloads retain a data field and deliver an empty string event. Across routes and reload generations, each new connection is subject to its own quota and the smallest configured quota among active connections for that NATS connection name and tenant. Quota exhaustion returns HTTP 429.
 
 
 For offline replay, application ACK and IDS invalidation, see [Durable configuration events](nats-events.md).

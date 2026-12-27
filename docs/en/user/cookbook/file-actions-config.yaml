@@ -1,0 +1,19 @@
+# Save as config.yaml in the working directory; put site rules in sites/files.yaml.
+# Local access only by default: http://127.0.0.1:18080.
+mode: performance
+entrypoints:
+  web:
+    address: "127.0.0.1:18080" # For LAN access, use the server's LAN IP:port.
+sites_dir: ./sites           # Relative to the directory where litegate starts.
+streams_dir: ./streams
+http:
+  port: 18080
+  https_port: 0              # Local HTTP demo; no legacy HTTPS listener.
+tls:
+  enabled: false
+auto_cert:
+  enabled: false
+dashboard:
+  enabled: false
+mcp:
+  enabled: false

@@ -1,5 +1,8 @@
 # Template Action (Server-Side Templates)
 
+> **Scope**: Use templates for gateway pages, content and simple read-only JSON views. Keep business writes, validation and complex workflows in upstream applications. HTMX is optional; its proxy compatibility does not require gateway rendering. See [HTMX proxy example](https://github.com/jamesleeon/LiteGate/tree/main/examples/htmx-todo) and [read-only template example](https://github.com/jamesleeon/LiteGate/tree/main/examples/template-readonly).
+
+
 ## Template extensions, error pages and login layouts
 
 Third-party Go packages can use `pkg/plugin.RegisterTemplateFunc` to register helpers. Registration validates names, signatures, duplicates and reserved built-in names, returning an error on failure. Helpers are trusted code called concurrently: they must be thread-safe and bounded. A changed registry version causes templates to compile against the updated functions. See the [plugin manual](../12-plugins/authoring-guide.md).
@@ -293,9 +296,9 @@ template:
 
 ---
 
-## 10. Partial Dynamic Refresh with HTMX + fetch_json 🌟
+## 10. Optional fragment rendering and JSON data sources
 
-By combining `fetch_json` (server-side data fetching) with the built-in `{{ htmx }}` helper, you can build modern, no-reload partial-update pages entirely at the gateway layer — no Vue/SPA backend required.
+Use `fetch_json` for simple read-only views. HTMX fragment rendering is optional; application workflows and writes should remain in the upstream application. The following configuration documents the existing compatibility features.
 
 The example below: a `respond` action plays the role of a monitoring JSON API, `/stats-partial` returns an HTML fragment, and the home page uses the embedded HTMX to swap that fragment in-place on button click.
 
@@ -435,3 +438,31 @@ When you run the **HTMX + backend (`type: proxy`)** architecture (gateway at the
 - [Markdown Rendering Service](./markdown.md)
 - [Serving Static Assets](./serve.md)
 - [Respond Action](./respond.md)
+
+## Status-based JSON and text error responses
+
+Global, site, and route configurations accept `error_pages`. Each entry requires a `status` list and one of `template`, `body`, or `route`. Site and route entries can dispatch to a named internal route in the same site with `route: '@fallback'`. The target runs its action and middleware, chooses the final response status, and receives a GET or HEAD request without the original body. Error dispatch runs once. A target template action can read `.RouteError.Status`, `.RouteError.StatusText`, `.RouteError.Message`, and `.RouteError.Route`.
+
+Entries are evaluated in order. Put entries with a request `match` before the unconditional entry for the same status. Use a rule expression or, in Site V2, a named matcher such as `match: '@api'`. Site rules take precedence over global rules. An explicit route list replaces the inherited rules and `[]` disables interception. Global body and template rules can also cover early router rejections. Internal error dispatch requires an accepted site.
+
+Body and template replacements preserve the original status. A body is literal and defaults to `text/plain; charset=utf-8`. A template defaults to HTML. For JSON, specify `content_type: application/json` and use expressions such as `{{ json .RequestID }}` and `{{ json .Path }}` to encode string fields. `.Status` and `.TraceID` are also available. Template files are read and compiled when their configuration is loaded. Reload the configuration to apply file edits.
+
+```yaml
+site: example.com
+error_pages:
+  - status: [502, 503, 504]
+    body: '{"code":503,"message":"Maintenance"}'
+    content_type: application/json
+routes:
+  - match: /api
+    error_pages: []
+    proxy: http://127.0.0.1:8080
+  - match: /
+    proxy: http://127.0.0.1:8080
+```
+
+An omitted route setting uses the site mapping. An explicit list replaces the entire mapping; `[]` disables replacement for that route. Configured mappings can replace matching upstream HTTP errors and gateway-generated errors without a separate interception switch. `on_error` remains an action-execution failure fallback, rather than a hook for every upstream error status.
+
+HTML templates retain their HTML/plain-request filtering and HTMX bypass. Explicit bodies also apply to JSON/API and HTMX requests. WebSocket upgrades, SSE and committed responses bypass replacement. Replacements remove stale length, encoding and resource validators, set `Cache-Control: no-store`, and omit the body for HEAD. Global 404 mappings also support bodies, for unknown sites or requests without a site-specific 404 mapping.
+
+Backend responses use the target route's `error_pages` policy: omission uses the site mapping, an explicit list replaces it, and `[]` disables replacement. The source serve route's override does not carry over to the target.

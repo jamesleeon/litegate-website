@@ -2,13 +2,13 @@
 
 如果你只是使用另一家 DNS 服务商，请先看 [添加 DNS 服务商](user/06-certificates/dns-providers.md)，按步骤选择、编译、配置和验证 libdns 实现，无需先学习插件开发。
 
-默认程序内置阿里云（`aliyun`）、腾讯云（`tencent` / `tencentcloud`）和 Cloudflare（`cloudflare`）。内置服务商全部是自研的轻量 HTTP 客户端，**不引用任何云厂商 SDK**；lego 只作为 ACME 协议引擎。华为云、Route 53 等其它服务商按需编译进**你自己的构建**，不影响官方发行版体积：
+默认程序内置阿里云（`aliyun`）、腾讯云（`tencent` / `tencentcloud`）和 Cloudflare（`cloudflare`）。内置服务商全部是自研的轻量 HTTP 客户端，**不引用任何云厂商 SDK**；ACME 协议由内置的 native 引擎（`pkg/acme`）实现，不依赖 lego。华为云、Route 53 等其它服务商按需编译进**你自己的构建**，不影响官方发行版体积：
 
 ```bash
 litegate build --dns huaweicloud --dns route53 -o litegate-custom
 ```
 
-`--dns` 走 [libdns](https://github.com/libdns/libdns) 生态，不用写代码，同时获得 DNS-01、DDNS 与 ECH HTTPS 记录能力（见下文「捷径一」）。内置名称（`aliyun`、`tencent`、`tencentcloud`、`cloudflare`）保留给内置服务商。
+`--dns` 走 [libdns](https://github.com/libdns/libdns) 生态，不用写代码，同时获得 DNS-01、DDNS 与 ECH HTTPS 记录能力（见下文「捷径」）。内置名称（`aliyun`、`tencent`、`tencentcloud`、`cloudflare`）保留给内置服务商。
 
 ## 扩展 ECH：插件只负责 DNS 服务商 API
 
@@ -25,7 +25,7 @@ type HTTPSDNSProvider interface {
 
 `name` 为隐藏网站的 DNS owner；`value` 为公开记录值，如 `1 . alpn="h2,h3" ech="..."`，不包含 owner/type/TTL，TTL 使用 600 秒。`owned` 是 LiteGate 根据当前/保留密钥及发布状态计算的可管理记录值列表。插件需要先读取现有 RRset，按 DNS 语义比较（不能只比较引号或参数顺序），拒绝覆盖不属于 owned 的记录；提交非空 value 时替换已拥有的记录，不能盲目覆盖整个 RRset。value 为空时只撤回 owned 中匹配的记录，保留其他记录；记录不存在时返回成功。不得改动 A/AAAA。尊重 ctx，保持幂等，返回 API 错误供核心重试；支持关闭资源时可实现 DNSCloser。
 
-HTTPS 能力独立于 DDNS，无需实现 Sync。若希望同一个插件还负责公共名称/网站的 DNS-01 证书申请，应另实现 CertDNSProviderV2 并声明 DNSCapabilityCertDNS01；否则配置覆盖这些名称的其他证书提供商。`--dns` 编入的 libdns 服务商只要实现了 `RecordGetter` 就自动具备 HTTPS 发布能力；lego 示例桥接不具备。
+HTTPS 能力独立于 DDNS，无需实现 Sync。若希望同一个插件还负责公共名称/网站的 DNS-01 证书申请，应另实现 CertDNSProviderV2 并声明 DNSCapabilityCertDNS01；否则配置覆盖这些名称的其他证书提供商。`--dns` 编入的 libdns 服务商只要实现了 `RecordGetter` 就自动具备 HTTPS 发布能力。
 
 只声明 `https_records` 的插件，其 `domains` 用于 ECH 发布范围；核心会在证书运行时副本中移除这些选择器，避免误当成 DNS-01 证书提供商。原始配置保持不变。每组 public_name 必须有证书覆盖：可使用另一个已启用的 DNS-01 证书提供商、旧版 `auto_cert.provider` + `auto_cert.domains`，或在 `tls.certs_dir` 中放入有效且覆盖该名称的 `.pem`/`.crt` 与同名 `.key` 文件。否则配置校验（包括 `-t`）直接失败。手动证书需要自行更新；校验与启动环境必须能读取它。使用独立证书提供商的示例：
 
@@ -68,7 +68,7 @@ plugin.RegisterDNSProviderV2("mydns", plugin.DNSProviderRegistration{
 
 通过 `litegate build --with your-module/mydns -o litegate` 编入插件后，`auto_cert.dns_providers[].type` 填注册名（如 mydns），ECH 的 dns_provider 填该配置项的 name。沿用普通 ECH 配置，KV/storage 仍配置在主 ech 块，不传给插件。未声明能力或声明后未实现接口都会被拒绝。
 
-可编译示例见 [memory DNS 插件](../../examples/plugins/dns/memory/memory.go)，展示所有权检查、更新与撤回；该示例仅内存存储，不会修改权威 DNS，不适用于生产发布。部署与客户端验证见 [ECH 配置指南](user/06-certificates/ech.md)。
+可编译示例见 memory DNS 插件 (`examples/plugins/dns/memory/memory.go`)，展示所有权检查、更新与撤回；该示例仅内存存储，不会修改权威 DNS，不适用于生产发布。部署与客户端验证见 [ECH 配置指南](user/06-certificates/ech.md)。
 
 > 本文教你如何为 LiteGate 编写自定义 **DNS Provider** 插件——接管两件事：**ACME 证书签发的 DNS-01 质询**（增删 TXT 记录）与 **动态 DNS（DDNS）同步**（把本机 IP 写到 A/AAAA 记录）。
 >
@@ -85,7 +85,7 @@ LiteGate 把 DNS 操作抽象成一个**带名字的 Provider**。你的插件�
 | 能力 | 接口 | 干什么 | 何时被调用 |
 |---|---|---|---|
 | **证书 DNS-01**（读写 TXT） | `plugin.CertDNSProviderV2` | ACME 质询时增删已经由宿主计算好的 TXT 记录 | 证书签发 / 续期时 |
-| **DDNS 同步**（写 A/AAAA） | `plugin.DDNSProvider` | 确保最新 IP 存在于域名的 A / AAAA RRset | DDNS 周期同步 / IP 变化时 |
+| **DDNS 同步**（写 A/AAAA） | `plugin.DDNSProvider` | 把已加载站点的域名解析到本节点 IP，HTTP 方式签发证书时无需手工建记录；只追加自己的地址，保留其他节点的 | 站点加载/热加载、每 5 分钟复查 |
 
 两者都建立在一个 **marker 接口** `plugin.DNSProvider`（只有 `GetName()`）之上。新证书插件应实现 `CertDNSProviderV2`；旧的 `CertDNSProvider` 保持兼容。核心会在配置加载期根据 V2 注册元数据检查用途与能力。
 
@@ -131,7 +131,7 @@ type DDNSProvider interface {
 外加三个**可选接口**（实现才生效，核心用类型断言探测）：
 
 ```go
-// 自定义 DNS-01 传播等待逻辑（不实现则用 lego 默认的权威 NS 轮询）
+// 自定义 DNS-01 传播等待逻辑（不实现则用 LiteGate 默认的权威 NS 轮询）
 type DNSPropagationChecker interface {
 	WaitForPropagation(ctx context.Context, domain, value string) error
 }
@@ -186,7 +186,11 @@ type DNSProviderRegistration struct {
 
 ## 三、写一个 DNS Provider 插件
 
-### 捷径一：`litegate build --dns`（推荐，零代码）
+### 捷径：`litegate build --dns`（推荐，零代码）
+
+如果只需要 DNS-01，也可以在 `plugins/dns/` 放置 JavaScript 文件，并在
+`auto_cert.dns_providers` 中配置 `type: js`。新增脚本无需重新编译 LiteGate。
+文件格式、宿主 API 和配置示例见 [JavaScript DNS-01 插件](../../examples/dns-js/README.md)。
 
 [libdns](https://github.com/libdns) 为 80 多家 DNS 服务商提供统一接口（华为云、阿里云 alidns、DNSPod、Route 53、GoDaddy、Porkbun……），每家是一个独立的小模块。LiteGate 的 [`pkg/plugin/libdnsx`](../../pkg/plugin/libdnsx) 把它们统一适配成 DNS 插件，`litegate build` 会替你生成注册代码：
 
@@ -223,16 +227,12 @@ auto_cert:
 | 再加 `RecordGetter` | 另有 `ddns`（A/AAAA 追加/撤回）和 `https_records`（ECH） |
 
 - 字符串值按字段类型自动转换（数字、布尔；`time.Duration` 可写 `90s` 或秒数；`[]string` 可逗号分隔；其它复杂类型写内联 JSON）。**未知键直接报错**，`litegate -t` 就能发现拼写错误。
-- 保留键由 LiteGate 处理、不传给服务商：`zone`（托管域，缺省按 SOA 查找）、`ttl`、`timeout`（传播超时，默认 2m）、`polling_interval`（默认 10s）；宿主通用键 `secret_token`、`propagation_wait`、`skip_propagation_check`、`disable_complete_propagation`、`recursive_nameservers` 照常生效，同样不会传给服务商。
+- 保留键由 LiteGate 处理、不传给服务商：`zone`（托管域，缺省按 SOA 查找）、`ttl`、`timeout`（传播超时，默认 2m）、`polling_interval`（默认 10s）；宿主通用键 `secret_token`、`propagation_wait`、`skip_propagation_check`、`disable_complete_propagation`、`recursive_nameservers`、`dns_transport` 照常生效，同样不会传给服务商。
 - 只用 Append/Delete，**从不调用 `SetRecords`**——它会整组替换 RRset，冲掉其它节点登记的地址或并行的挑战值。
 - 只接受面向 **libdns v1 API** 的服务商版本。libdns 升 v1 时没改模块路径，老版本服务商会在编译前被检测出来并给出提示。
 - 体积只增加该服务商本身（华为云约 +200KB）；某家服务商若包了官方 SDK，膨胀的也只是你自己的构建。`litegate plugins list` 会列出编入的服务商及模块版本。
 
-### 捷径二：复用 lego 的服务商（示例，仅 DNS-01）
-
-个别服务商只在 [lego](https://go-acme.github.io/lego/dns/) 里有、libdns 里没有时，参照 [examples/plugins/dns/legodns](../../examples/plugins/dns/legodns)（桥接）与 [examples/plugins/dns/vegadns](../../examples/plugins/dns/vegadns)（用法），把桥接包复制进你自己的插件模块。它只是示例、不是 LiteGate 的支持接口，也只有 DNS-01 能力。
-
-服务商两边都没有、或需要更精细的控制时，按下面的步骤直接实现接口。
+libdns 没有该服务商、或需要更精细的控制时，按下面的步骤直接实现接口。内置的阿里云、腾讯云、Cloudflare（`internal/ddns`）都是不依赖 SDK 的实现，可作参照；最小示例见 examples/plugins/dns/memory (`examples/plugins/dns/memory`)。
 
 ### 第 1 步：实现接口 + 注册
 
@@ -339,14 +339,14 @@ auto_cert:
 
 ### 4.1 自定义传播等待 / 超时（证书 DNS-01）
 
-默认行为：lego 会向权威 NS 轮询，确认 TXT 记录已传播后再让 CA 校验；总时长默认 2 分钟、间隔 10 秒。你可以两种方式干预：
+默认行为：native 会向 zone 的全部权威 NS 轮询（设置 `disable_complete_propagation` 时改为递归 DNS），确认 TXT 记录已传播后再让 CA 校验；总时长默认 2 分钟、间隔 10 秒。你可以两种方式干预：
 
-- **配置级**（无需写代码）：在 `config` 里设 `propagation_wait: "60s"`、`skip_propagation_check: "true"`、`disable_complete_propagation: "true"`、`recursive_nameservers: "1.1.1.1,8.8.8.8"`（核心在 [internal/cert/interface.go](../../internal/cert/interface.go) 的 `buildDNSChallengeOptions` 里解析）。
+- **配置级**（无需写代码）：在 `config` 里设 `propagation_wait: "60s"`、`skip_propagation_check: "true"`、`disable_complete_propagation: "true"`、`recursive_nameservers: "1.1.1.1,8.8.8.8"`、`dns_transport: "tcp"`（核心在 [internal/cert/engine.go](../../internal/cert/engine.go) 的 `parseDNSPropagation` 里解析）。
 - **代码级**：实现 `DNSPropagationChecker` 完全接管等待逻辑；实现 `DNSOptionalTimeout` 改总时长/间隔。
 
 > 所有方法收到的 `ctx` 就是这次 ACME 订单的 context：进程关闭或集群里失去证书锁时会被取消，请把它传给服务商 SDK 的 HTTP 调用。删除记录时宿主会换成一个不随订单取消的 context，保证 TXT 记录被清理。
 >
-> `auto_cert.propagation_dns` 是进程级的递归解析器（lego v5 起全局共享）；某个 provider 的 `recursive_nameservers` 由 LiteGate 针对该 provider 单独校验。
+> `auto_cert.propagation_dns` 和 `auto_cert.dns_transport` 是默认值：provider 没有设置 `recursive_nameservers` / `dns_transport` 时使用它们。ACME 引擎按 provider 各自建解析器，provider 自己的设置对它的 CNAME/zone 查询和传播检查都生效。
 
 ```go
 func (p *provider) GetTimeout() (time.Duration, time.Duration) {
@@ -405,7 +405,7 @@ litegate build --with your-module/mydns@v1.2.3 -o litegate
 litegate build --with your-module/mydns=../your-module -o litegate
 ```
 
-最小复制模板见 [examples/plugin-template](../../examples/plugin-template)，覆盖 DNS Provider V2 的可编译内存实现见 [examples/plugins/dns/memory](../../examples/plugins/dns/memory)。内存实现不会修改权威 DNS，只用于学习与测试。
+最小复制模板见 examples/plugin-template (`examples/plugin-template`)，覆盖 DNS Provider V2 的可编译内存实现见 examples/plugins/dns/memory (`examples/plugins/dns/memory`)。内存实现不会修改权威 DNS，只用于学习与测试。
 
 > 也可以在本仓库内 in-tree 开发（把包放仓库里、在 [cmd/litegate/plugins.go](../../cmd/litegate/plugins.go) 空导入），但**独立仓库 + 用户拥有 main 是推荐方式**。
 
@@ -444,7 +444,7 @@ litegate build --with your-module/mydns=../your-module -o litegate
   └─ cert.GetCertProvider(type, config)
        ├─ 内置注册表命中？→ 用内置
        └─ 否 → 公共注册表 factory(config, deps) → 断言 CertDNSProviderV2/V1 → 适配为内部 CertProvider
-            └─ lego 调 AddTXTRecord → 等待传播 → CA 校验 → DeleteTXTRecord
+            └─ ACME 引擎调 PresentDNS01/AddTXTRecord → 等待传播 → CA 校验 → CleanupDNS01/DeleteTXTRecord
 DDNS 周期同步（ddns.enabled，周期/IP 变化）
   └─ ddns.NewProvider(type, config) → 断言 DDNSProvider → Sync(ctx, domain, ip)
 证书管理器记录同步（如服务 Host 自动同步，SyncRecordWithProvider）
@@ -462,7 +462,7 @@ DDNS 周期同步（ddns.enabled，周期/IP 变化）
 
 | 我要… | 做法 |
 |---|---|
-| 用现成服务商（华为云、Route 53……） | `litegate build --dns <名字>`，零代码，见「捷径一」 |
+| 用现成服务商（华为云、Route 53……） | `litegate build --dns <名字>`，零代码，见「捷径」 |
 | 给新 DNS 服务商加证书签发 | 实现 `plugin.CertDNSProviderV2`，用 `plugin.RegisterDNSProviderV2` 注册，配 `dns_providers[].type` + `domains` |
 | 给新 DNS 服务商加 DDNS | 实现 `plugin.DDNSProvider`，用 `plugin.RegisterDNSProviderV2` 注册并声明 `DNSCapabilityDDNS` |
 | 同时支持证书 + DDNS | 一个 provider 同时实现两组接口，并在 `Info.Capabilities` 声明两项 |

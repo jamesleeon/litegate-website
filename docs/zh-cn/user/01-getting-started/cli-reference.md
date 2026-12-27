@@ -43,11 +43,13 @@ litegate [options]
 | `litegate plugins inspect <kind>/<name>` | 查看指定已编入插件的详细元数据与官方 YAML 配置示例模板。 | [插件 CLI 参考](../12-plugins/build-and-cli.md) |
 | `litegate plugins doctor` | 对当前已编入插件执行健康检查，诊断 Manifest 完整性与 APIVersion 兼容性。 | [插件 CLI 参考](../12-plugins/build-and-cli.md) |
 
-### 运维与连接子命令
+### 运维、开发与连接子命令
 
 | 命令 | 说明 | 详见 |
 | :--- | :--- | :--- |
-| `litegate mcp [-config <path>] [-log-level <level>]` | 以 stdio 方式运行 MCP 服务，供 Claude Code、Cursor 等 AI 客户端拉起。日志写到 stderr。 | [MCP 能力表](../../litegate_mcp_capability_matrix.md) |
+| `litegate dev run\|alias\|respond\|remove\|list\|doctor\|stop\|trust\|untrust` | 零配置本地 `localhost`/`.localhost` HTTPS 开发代理（默认 443 端口），支持直接 `respond` 发布、默认 `https://localhost` 状态页、隔离 Dev Root CA 信任、HTTP/2 与 WS/SSE。 | [本地开发域名与 HTTPS](../03-configuration/local-development.md) |
+| `litegate trust\|untrust [--certs-dir DIR] [--config FILE]` | 将主网关 Local CA 根证书安装到系统信任库或从中移除，并同步 Firefox 配置文件和 Linux NSS 数据库。 | [本地 CA](../06-certificates/local-ca.md) |
+| `litegate config migrate\|restore` | 将文件 / Consul / LiteMesh 站点配置迁移到 v2，支持预览、备份及冲突检查恢复。 | [配置迁移](../03-configuration/config-migration.md) |
 | `litegate forward --remote <url> --local <addr> --token-file <file>` | Forward 客户端：把远端 Stream 映射到本机端口；也可用 `--config` 读取 YAML。`litegate forward token --output <file>` 生成令牌。 | [Forward 与 Connect](../09-advanced/forward-and-connect.md) |
 | `litegate connect [http] --remote <url> --name <name> --domain <host> --upstream <url>` | 用命令行把本机 HTTP 服务通过 Connect 发布出去；`litegate connect token --output <file>` 生成令牌。 | [Connect 命令行](../09-advanced/connect-cli-http.md) |
 | `litegate systemd [options]` | 输出 systemd 单元文件（`-user`、`-workdir`、`-config`、`-name` 等）。 | [systemd 部署](../10-deployment/systemd.md) |
@@ -113,6 +115,15 @@ litegate -t
 # litegate: sites configuration in ./sites syntax is ok
 ```
 
+### 用请求用例测试路由
+
+```bash
+litegate test --config config.yaml cases.yaml
+litegate test --baseline old/config.yaml --config config.yaml cases.yaml # 比较新旧配置
+```
+
+不启动网关，检查请求命中的路由和候选实例。字段说明见[路由用例测试](../03-configuration/config-tests.md)。
+
 ### 从 Litemesh 远程引导启动
 ```bash
 litegate -litemesh-addr 127.0.0.1:8787 -litemesh-token mytoken
@@ -149,3 +160,28 @@ litegate -hashfile main-12.zip
 ```
 
 将输出整行填入 KV JSON 的 `sha256` 字段。计算的是上传的 ZIP 文件本身的原始字节，不是解压后的目录；无需配置文件，也不启动服务。
+
+## 通过命令行发布资源
+
+`litegate publish` 自动生成并校验配置，再保存到主配置选择的本地文件、Consul 或 LiteMesh。
+请在网关的工作目录执行：相对 `sites_dir`、`streams_dir` 与启动网关时保持相同含义。
+
+```bash
+litegate publish socks5 --domain forward.example.com --allow 'public:80,443' --config /etc/litegate/config.yaml
+litegate publish tcp --domain mysql.example.com --upstream 127.0.0.1:3306 --config /etc/litegate/config.yaml
+litegate publish http --domain app.example.com --upstream http://127.0.0.1:8080 --config /etc/litegate/config.yaml
+```
+
+SOCKS5 生成一个内嵌 SOCKS5 的站点；TCP 先保存不监听端口的 Stream，再保存引用它的 Forward 站点。
+HTTP 生成反向代理站点，不生成 Forward token。`--entrypoints` 默认为 `websecure`；网关对应的入口、域名解析与 TLS 需要已配置。
+
+Forward 默认在主配置旁的 `secrets/DOMAIN.token` 生成随机 token 文件，Unix 权限为 `0600`。
+`--token-file` 可指定路径或复用已有文件，token 至少为 32 字节。完成后输出文件位置和客户端命令，不打印 token 内容。
+将文件复制到客户端再执行连接命令。KV 模式将服务端 token 随站点配置保存，各网关无需挂载发布机器上的文件；应限制这些 KV 值的访问权限。
+
+相同配置重复发布会复用 token；已有资源内容不同时拒绝覆盖，请显式编辑已有资源。
+多资源保存失败时，已保存资源和 token 会保留，便于原命令重试。
+命令报告的是配置保存结果，不代表运行中的网关已接受配置；运行中的网关需监听对应存储才能生效。
+
+`--dry-run` 仅校验并打印 YAML，不写文件、不连接 KV，token 使用占位值。
+多个 SOCKS5 目标规则用分号分隔，例如 `--allow 'public:443;10.0.0.0/8:3306'`。

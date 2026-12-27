@@ -51,6 +51,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/litegate -config /opt/litegate/config.yaml
+ExecReload=/bin/kill -HUP $MAINPID
 WorkingDirectory=/opt/litegate
 Restart=always
 RestartSec=5
@@ -109,6 +110,19 @@ sudo setcap 'cap_net_bind_service=+ep' /usr/local/bin/litegate
 ---
 
 ## 5. Rolling Upgrades & Maintenance
+
+### Reloading local configuration
+
+After installing a LiteGate binary that supports SIGHUP, update your unit with the `ExecReload` line above and run `sudo systemctl daemon-reload`. For a deployment that reads global configuration from a local file, validate the file and then request a reload.
+
+```bash
+/usr/local/bin/litegate -t -config /opt/litegate/config.yaml && sudo systemctl reload litegate
+sudo journalctl -u litegate -n 50
+```
+
+The reload command returns once SIGHUP is sent. Check the gateway logs or the Dashboard's configuration reload status for the result. Entrypoint and trusted proxy changes can be applied live. If a new listener cannot bind, the existing listeners remain active. Infrastructure settings such as `http.read_timeout`, `http.max_header_bytes`, `http.server_engine`, and `tls.certs_dir` require a process restart. A reload that includes one of these changes is rejected and the previous global configuration stays active.
+
+### Updating the binary
 
 ```bash
 # Terminate active daemon processes gracefully

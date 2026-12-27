@@ -55,6 +55,8 @@ connect:
         allowed_domains:
           - "*.home.example.com"
           - camera.example.com
+        referenced_by:
+          - a.example.com
         max_sites: 200
         max_connections: 4096
         sessions: 2
@@ -63,11 +65,14 @@ connect:
 
 `hostname` 必须是精确域名，不能是 IP 或通配域名。它会自动加入保留域名，任何 Home 都不能注册
 该名称。`allowed_domains` 是授权边界，不是路由配置：Home 只能发布其中允许的精确域名或通配
-pattern，Cloud 仍会检查本地 Site、保留名称和其他 Peer 的所有权冲突。
+pattern，Cloud 仍会检查本地 Site、保留名称和其他 Peer 的所有权冲突。`referenced_by` 用于
+额外授权列表中的 Cloud Site（例如 `a.example.com`）在站点上游中通过 `connect://<hostname>`
+跨域名引用该 Peer 发布的 HTTP 隧道。
 
 `connect.server.peers` 支持通过现有配置重载和全局配置源入口热更新。新增 Peer 不会打断其他租户；
 `peers: {}` 允许零租户启动及删除最后一个租户，此时所有 Connect 认证请求都会被拒绝。
 删除 Peer 会撤销其会话与所有权。修改发布策略或 Session 策略只撤销该 Peer，它需要重连并重新注册。
+仅修改 `referenced_by` 会刷新授权快照而不断开既有连接。
 Token 变更保留已建立会话；修改 `max_connections` 只影响新数据流，保留已有流和共享计数。
 监听端点、CA、健康检查配置及 Home 客户端配置仍需要重启。
 
@@ -143,9 +148,11 @@ Cloud 必须能为 `--domain` 提供证书：可以预装精确/泛域名证书�
 未注册域名也不会获得签发权限；已有精确、SAN 或泛域名证书时不会重复申请。
 
 默认保留公网 Host（等价于 `--host-header preserve`），例如 upstream 会收到 `Host: audit.home.example.com`。需要按内部虚拟主机选路时
-可使用 `--host-header upstream`，或传入明确值（例如 `--host-header audit.internal`）。CLI 会删除
+可使用 `--host-header upstream`，传入明确值（例如 `--host-header audit.internal`），或在配合 `--internal` 作为 Cloud 站点 `connect://<hostname>` 上游（如主备容灾）时传入 `--host-header original` 保留外层站点真实 Host。CLI 会删除
 客户端提供的 `Forwarded`、`X-Forwarded-*` 和 `X-Real-IP`，再根据 Cloud 的
 `trusted_proxies` 结果生成可信客户端地址。
+
+仅用于 Cloud 站点的 `connect://<hostname>` 内部上游或 Failover 备机时，可加上 `--internal`：该域名不会暴露在公网 HTTP/HTTPS/SNI 入口上，也不会触发 `auto_cert` 自动签发。详见 [使用 CLI 发布内网 HTTP 服务 §5](connect-cli-http.md#5-内部模式与云边容灾)。
 
 Token 不接受明文 `--token` 参数，以免出现在 shell 历史和进程列表中；除 `--token-file` 外，也可
 使用 `LITEGATE_CONNECT_TOKEN`。`LITEGATE_CONNECT_REMOTE`、`LITEGATE_CONNECT_NAME` 和
@@ -183,7 +190,7 @@ routes:
 
 ## 5. 多 Cloud 与 mTLS
 
-多 Cloud 节点使用 `remotes`；`sessions` 必须不少于远端数量：
+多 Cloud 节点使用 `remotes`；`sessions` 必须不少于远端数量（若 `sessions < len(remotes)`，Home 启动时会记录告警，因为部分 Cloud 节点将没有活跃隧道，`connect://` 在这些节点上会不可用）：
 
 ```yaml
 connect:
@@ -255,6 +262,15 @@ forward:
 以后新增家庭服务只需调整 Home 白名单和客户端 mapping，无需修改 Cloud。Connect 当前发布
 TCP 和 SOCKS5 Stream；原生 QUIC/UDP 数据面尚未实现。
 
+### 自动命名、`Connect 服务` 面板与 P2P 直连
+
+如果发布的是仅通过 Forward 访问的 L4 Stream（`connect_publish: forward_only`），推荐采用**自动命名**，无需配置 `hostnames`、无需 DNS 记录或证书：
+
+- **Cloud**：当 `connect.server.peers.<peer>` 的节点名为小写 DNS 标签（小写字母、数字、连字符）时，该节点隐式拥有 `*.<peer>.connect.internal`（仅限 `forward_only` 流），可省略 `allowed_domains`。
+- **Private Dashboard 管理**：在 Private 节点部署页的 Connect 面板点击 **「Connect 服务」**，可直接添加/启停受管 TCP 或 SOCKS5（`allowed_destinations` / `denied_destinations`）流并自动命名为 `<服务ID>.<peer>.connect.internal`（保存为 `connect-<id>.yaml`，无需开启全局 `publish_streams`）。
+- **CLI 一行命令发布 TCP**：没有完整 LiteGate 的内网主机可直接运行 `litegate connect tcp --remote ... --name <peer> --token-file ... --service ssh=10.0.0.5:22`。
+- **P2P 直连加速**：Forward v3 访问 Connect TCP / SOCKS5 流时默认会自动尝试与 Private 建立 QUIC (UDP) 直连（绕过云服务器业务带宽），无需额外开放业务端口。关于 Cloud 反射器（`connect.server.p2p`）、Peer 级 `allow_p2p`、Private `connect.client.p2p`、状态观测和排错细节，见 [Forward 与 Connect 总览 §3.3 与 §4](forward-and-connect.md#4-forward--connect-p2p-直连卸载云服务器带宽)。
+
 ## 7. 从 Cloud Site 零中断迁移
 
 在现有 Cloud Site 上添加指定 Peer 的迁移授权：
@@ -301,6 +317,7 @@ Cloud Token 文件允许每个非空行一个 Token。零中断轮换顺序：
 - `litegate_connect_sessions`
 - `litegate_connect_domains{state="ready|pending|offline|conflict"}`
 - `litegate_connect_active_connections`
+- `litegate_connect_bytes_total{peer,site,direction="upload|download"}`（Cloud 经 Connect 转发的字节数；upload 为公网客户端 → Private）
 - `litegate_connect_connections_total`
 - `litegate_connect_registrations_total`
 - `litegate_connect_authentication_total`
@@ -314,3 +331,9 @@ Cloud Token 文件允许每个非空行一个 Token。零中断轮换顺序：
 | `offline` | 所有物理 Session 已断开；检查 Cloud 地址、DNS、Token、TLS 和出口防火墙 |
 | `conflict` | 同精度 Cloud 本地 pattern 占用；移除冲突或显式配置正确的 `connect_override` |
 | 注册被拒绝 | 检查 `allowed_domains`、保留域名、跨 Peer 重名和注册速率限制 |
+
+## 退出排空
+
+`connect.client.drain_timeout`（Private/Home）和 `connect.server.drain_timeout`（Cloud）分别控制活动隧道的优雅排空期限，默认均为 `5s`。业务隧道可按需设置为 `30s` 等时长；省略或设为零使用默认值，负值不合法。
+
+退出时拒绝新会话/数据流，等待已有流自然结束；排空期限到达后强制关闭会话，再最多等待 `3s` 清理。Private 同时等待 Supervisor 运行结束和流 handler 退出，Cloud 等待连接配额释放。两个等待阶段都会根据应用剩余退出时间缩短，为后续 lifecycle 钩子预留 `5s`；剩余时间不足时可能跳过优雅等待或清理等待。日志记录活动连接数、实际排空上限，并区分自然完成、超时断开和清理超时。

@@ -51,3 +51,5 @@ Bandwidth limits cover regular HTTP uploads, proxy responses, static files and c
 Handler rebuilds reuse limiter state. Idle client keys expire after five minutes. The process retains at most 10,000 client keys and 4,096 scopes; capacity exhaustion returns 503 with `Retry-After: 60`.
 
 The new default 64MiB body limit changes unconfigured upload endpoints. Configure a suitable route override before upgrading those endpoints.
+
+`bandwidth.download_after` (bytes, default 0) exempts the first N response body bytes of each request from this scope's `download` quota. `total_download` always applies, including to this prefix. See the [download cookbook](../cookbook/10-web-server.md).

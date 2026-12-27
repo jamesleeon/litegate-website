@@ -1,7 +1,7 @@
 # IDS Recipes
 
-> Copyable end-to-end scenarios. For the contract see [IDS Provider development and rollout](ids-provider-plugin-guide.md); for choosing a layer see [Choosing Go vs WASM](ids-go-vs-wasm.md).
-> All Provider logic below lives in `Evaluate`; for registration and project structure see the [Go guide](ids-provider-plugin-guide.md) / [WASM guide](ids-wasm-plugin-guide.md).
+> Copyable end-to-end scenarios. For the contract see [IDS Provider development and rollout](ids-provider-plugin-guide.md).
+> All Provider logic below lives in `Evaluate`; for registration and project structure see the [Go guide](ids-provider-plugin-guide.md).
 
 Each recipe gives: **goal → route configuration → key Provider decisions**.
 
@@ -51,23 +51,21 @@ return &plugin.IDSDecision{
 ```
 
 - Business rejections use `Respond`; infrastructure failures use `error` (`fail_policy` decides between passing and 503).
-- Injected headers must be **regenerated** by the plugin; client-forged headers with the same names have already been stripped by the core.
+- Injected headers must be **regenerated** by the plugin; for headers listed in `allowed_headers`, values sent by the client are never forwarded downstream.
 - Redis/DB clients are concurrency-safe, reused connections inside the Provider singleton; passwords come from [shared plugin configuration](ids-provider-plugin-guide.md), not `options`.
 
 ---
 
-## Recipe 2 · Open-platform signature verification (Go or WASM)
+## Recipe 2 · Open-platform signature verification
 
 **Goal**: read the App ID → fetch the secret → verify the request signature → inject a common identity header.
-
-Pure signature checking is **self-contained computation** and can use WASM (secret injected via `config_get`, verification computed in the sandbox); if the secret must be fetched live from a tenant system, use Go.
 
 ```yaml
 site: open.example.com
 /api:
   proxy: 127.0.0.1:8080
   ids:
-    provider: openapi-sign     # WASM or Go, same contract by name
+    provider: openapi-sign
     fail_policy: deny
     options: { app_header: X-App-Id, sign_header: X-Sign }
 ```
@@ -99,9 +97,9 @@ Downstream instances need the matching discovery label (such as `cluster=a`). Us
 
 ## Recipe 4 · Canary versions (Meta soft preference)
 
-**Goal**: prefer v2 within the same cluster, falling back safely to the cluster's default instances when v2 isn't deployed.
+**Goal**: prefer v2 within the same cluster, falling back safely to the cluster's complete eligible pool when v2 isn't deployed.
 
-`Meta` is a soft preference inside the Selector boundary: `{version: v2}` uses v2 when present, otherwise falls back to **the default pool in the same Selector that declares no route meta**, never to other versions or other Selectors.
+`Meta` is a soft preference inside the Selector boundary: `{version: v2}` uses v2 when present, otherwise falls back to **the complete eligible pool in the same Selector**, which may contain other versions but never crosses the Selector boundary.
 
 ```go
 return &plugin.IDSDecision{
@@ -115,7 +113,7 @@ return &plugin.IDSDecision{
 }, nil
 ```
 
-So a cluster can hold three default instances plus one canary instance; forgetting to deploy the canary still falls back safely to the cluster's defaults. Canary ratios and A/B rules are up to the Provider (for example by tenant ID suffix).
+So a cluster can hold three default instances plus one canary instance; forgetting to deploy the canary still falls back safely to the cluster's complete eligible pool. Canary ratios and A/B rules are up to the Provider (for example by tenant ID suffix).
 
 ---
 
@@ -133,31 +131,6 @@ return &plugin.IDSDecision{
 - Order: **IDS → dynamic rate limit → Selector/Meta service discovery → proxy**. Over the limit returns 429 directly, without looking up instances or contacting downstream.
 - `Key` is an opaque business subject and `QPS > 0`; it is hashed before entering local caches, Redis or logs. The same Provider + route + key share one token bucket.
 - Coexists with the route's static `rate_limit`: the static limit protects the whole route and runs **before** IDS; the IDS dynamic limit handles per-subject quotas.
-
----
-
-## Recipe 6 · Pure-compute WASM Provider (Rust)
-
-**Goal**: write a self-contained verification Provider in Rust, hot-loaded by dropping in the artifact, without rebuilding the gateway.
-
-Manifest (in the IDS WASM directory):
-
-```yaml
-name: rust-ids
-kind: ids
-abi: litegate.ids/v1
-module: rust-ids.wasm
-request:
-  headers: [Authorization]     # expose only the request fields needed, minimizing input
-  query: false
-  body: false
-config_prefixes: [shared.identity, providers.rust-ids]  # config_get allow list
-limits: { timeout_ms: 100, memory_pages: 512, max_input_bytes: 1048576, max_output_bytes: 262144 }
-```
-
-The Provider exports `alloc` + `evaluate`; input and output are JSON (`IDSDecision`) in linear memory. For a complete skeleton see `examples/wasm-ids-rust/` and the [WASM guide](ids-wasm-plugin-guide.md).
-
-**Constraint reminder**: inside WASM you **cannot** query Redis/DB/HTTP — only compute on values injected via `config_get`. For external lookups use Go (see [choosing a layer](ids-go-vs-wasm.md)).
 
 ---
 

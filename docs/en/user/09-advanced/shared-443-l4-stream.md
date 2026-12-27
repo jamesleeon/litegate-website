@@ -28,7 +28,7 @@ TLS ClientHello (SNI read without consuming the original bytes)
 UDP/443 ───────────────────► HTTP/3 (separate UDP listener, not part of TCP SNI routing)
 ```
 
-`websecure` always starts with an empty SNI mux. Without L4 routes it takes a fast path and connections go straight to HTTPS; adding the first route doesn't rebuild the public listener. When an L4 route matches, LiteGate puts back the bytes read while inspecting the ClientHello, so the Stream or upstream still receives the complete data.
+When there are no L4 routes or Connect router and both inspection policies use the default `http`, connections go directly to HTTPS. Setting `on_no_sni` or `on_non_tls` to `reject` keeps inspection active even after the last route is removed. Adding the first route does not rebuild the public listener. When an L4 route matches, LiteGate replays the bytes read during inspection so the Stream or upstream receives the complete ClientHello.
 
 ## 2. Quick start: LiteGate terminates TLS and forwards to a Unix socket
 

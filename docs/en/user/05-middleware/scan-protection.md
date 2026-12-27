@@ -35,15 +35,19 @@ scan_protection:
 |---|---|---|---|
 | `enabled` | bool | `false` | Master switch. Can be toggled at runtime from the dashboard/API. |
 | `block_duration` | duration string | `"1h"` | Long ban duration. Short bans are 1/6 of this (at least 1 minute). Invalid values fall back to `1h`. |
-| `max_404_attempts` | int | `5` | When an IP reaches this many 404s within `observation_period`, add `+5`. ≤0 falls back to `5`. |
+| `max_404_attempts` | int | `5` | When an IP reaches this many distinct-path 404s within `observation_period`, add `+5`. Values ≤0 fall back to `5`. Values above `64` are treated as `64`. |
 | `observation_period` | duration string | `"1m"` | Length of the 404 sliding window. Invalid values fall back to `1m`. |
-| `forbidden_paths` | list of strings | empty | Custom sensitive path keywords, substring-matched **only when the request is a 404**. Items starting with `/` are treated as `deny` (+30); others as extension-like and only scored (+6). |
-| `block_direct_ip` | bool | `false` | When on, requests whose Host is a bare IP and match no site are judged `deny` (+8) and get 403. |
+| `startup_grace` | duration string | empty (disabled) | Startup grace period during which probes are only observed without mutating IP risk state or blocking requests. |
+| `allow_ips` | list of strings | empty | Source IPs or CIDRs always exempt from tracking and blocking (loopback addresses are always exempt). |
+| `exempt_hosts` | list of strings | empty | Hostnames always exempt from tracking and blocking (exact match or `*.example.com` wildcard prefix). |
+| `geo_asn_scores` | `map[uint32]int` | empty | Requires `geoip.enabled` and `geoip.asn_database`. Adds 1–10 bonus points once per observation window for suspicious IPs from matching ASNs (never acts as a strong signal alone). |
+| `forbidden_paths` | list of strings | empty | Custom sensitive path keywords, substring-matched. Items starting with `/` are treated as `deny` (+30); others as extension-like and only scored (+6). |
+| `block_direct_ip` | bool | `false` | When on, requests whose Host is a bare IP (IPv4 or IPv6) and match no site are judged `deny` (+8) and get 403. |
 | `global_rules` | list | empty | Global governance rules, see section 4. |
 | `site_policies` | map | empty | Per-site technology stack policies, see section 5. |
 | `tech_profiles` | map | empty | Path fingerprints per technology stack, used with `site_policies`, see section 5. |
 
-> Duration strings use Go format: `"30s"`, `"5m"`, `"2h"`.
+> Duration strings use Go format: `"30s"`, `"5m"`, `"2h"`. When `mcp.enabled` is true in the main config, heuristic scoring on `/mcp` prefixes is automatically excluded.
 
 ---
 
@@ -112,13 +116,12 @@ scan_protection:
 
 > Terminal actions (deny/tarpit/rate_limit) **take effect immediately even with `score: 0`** — the action itself is mandatory; the score only affects the accumulated profile.
 
-### 4.3 Built-in (legacy) rules
+### 4.3 Built-in (legacy) and recommended rules
 
-Whether or not `global_rules` is configured, these built-in rules always apply (your rules are **prepended** and match first):
+Critical probe paths (`/.git`, `/.env`, `/wp-config.php`, etc.) are now fully config-driven — define them explicitly under `global_rules` rather than relying on hardcoded defaults. In addition, these fallback rules/heuristics apply (`global_rules` match first):
 
-- **Critical paths blocked directly** (`deny`, +30): `/.git`, `/.svn`, `/.hg`, `/.bzr`, `/.env`, `/wp-config.php`, `/etc/passwd`, `/proc/self/environ`, `/.aws/credentials`, `/.docker/config.json`, and paths containing `/.git/`, `/.env.`, `/id_rsa`, `/wp-json/gravitysmtp/`, `/wp-json/gravityforms/`, ...
 - **`forbidden_paths`** items starting with `/` → `deny` +30; others (such as `.php`) → `score` +6.
-- **Special probe paths** (404 only, +10): prefixes `/mcp`, `/sse`, `/actuator`, `/debug`, `/server-status`.
+- **Special probe paths** (404 only, +10): prefixes `/mcp` (when `mcp.enabled` is false), `/actuator`, `/debug`, `/server-status` (`/sse` was removed to avoid false positives on legitimate SSE clients).
 - **`/wp-admin`, `/phpmyadmin`** (404 only, +10).
 
 ---
@@ -210,7 +213,7 @@ Each source IP keeps an accumulated risk `score`, and the decision engine picks 
   This requires dashboard authentication and a CSRF check, and takes effect in memory.
 - Other options (`block_duration`, `global_rules`, `site_policies`, ...) support **hot reload**; after a reload the policy is recompiled and takes effect immediately.
 
-> ✅ **The runtime switch is authoritative**: configuration reloads **do not override** the switch set from the dashboard/API. `UpdateConfig` keeps the current `enabled` state, updates only the other fields and recompiles the policy with the current state. So "turn it off temporarily under heavy load and keep it off" works — even if a reload happens, `enabled: true` in the file won't turn it back on. The file's `enabled` is only the initial value at **process start**.
+> ✅ **Runtime switch vs. config reload precedence**: when a hot reload leaves `scan_protection.enabled` **unchanged** in the config file, `UpdateConfig` preserves the runtime switch set from the dashboard/API and recompiles the policy with it. If you **explicitly edit `scan_protection.enabled`** in the config file, the edited value takes precedence and applies on reload.
 
 ---
 
@@ -218,11 +221,13 @@ Each source IP keeps an accumulated risk `score`, and the decision engine picks 
 
 The module bounds its own resources so it can't become an amplifier under targeted scanning:
 
-- **Sharded state table**: 32 shards, at most 1560 entries each (about 50,000 IPs in total). When full, expired entries are evicted first; if still full, new IPs are not tracked.
-- **Background cleanup**: every 10 seconds, removing IPs inactive for over 1 hour that aren't banned.
+- **Sharded state table**: 32 shards, at most 1560 entries each (about 50,000 IPs in total). When full, expired entries are evicted inline first; if still full, new IPs are not tracked.
+- **Low-signal 404 pre-filter**. A shard allocates its 64-slot table on the first low-signal 404 from an untracked IP. It reuses the table to count distinct paths and only allocates a full `IPState` once the IP reaches `max_404_attempts`.
+- **Background cleanup**: every 10 seconds, removing IPs inactive for over 1 hour that aren't banned; emergency trims prioritize oldest `LastSeen` and lowest score.
 - **At most 64 404 timestamps per IP**; the **multi-path set** is released as soon as multi-path scanning is triggered.
-- **Dashboard event queue capped at 100**; tracked paths truncated to 256 bytes, dashboard paths to 512 bytes.
-- **Hot path cost**: a normal request does "one atomic read of the master switch + one shard read lock to check IP state + one linear scan of global rules". The more `global_rules` and path patterns, the costlier the OnRouteResolved scan — keep the rule set lean. Requests hitting legitimate routes get no 404 scoring.
+- **Dashboard ring buffer capped at 100**; tracked paths truncated to 256 bytes, dashboard paths to 512 bytes.
+- **Tarpit concurrency cap**: at most 256 concurrent tarpit delays globally; excess tarpit requests degrade immediately to `429 Too Many Requests` (`Retry-After: 60`) so scanners cannot exhaust gateway goroutines or connections.
+- **Hot path cost**: when no IP is actively enforced and no pre-routing rules exist, clean requests take lock-free fast paths without IP/host exemption parsing, admin auth checks, or path matching. Requests hitting legitimate routes get no 404 scoring.
 
 ---
 

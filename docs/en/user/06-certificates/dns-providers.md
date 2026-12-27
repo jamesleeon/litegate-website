@@ -20,7 +20,7 @@ An interface does not guarantee support for every record type. Check the impleme
 
 **Certificate issuance and renewal alone have the fewest requirements.** With DDNS and ECH disabled, the provider only writes and cleans up DNS-01 TXT records; LiteGate's ACME client handles issuance. A, AAAA and HTTPS records are not required, and application IP addresses remain separately managed. Credentials, the authoritative zone and TXT propagation must still work. For simultaneous apex and wildcard challenges, confirm that multiple TXT values at one name are preserved. A certificate validation service is not necessarily a general DNS hosting service.
 
-**DDNS adds A/AAAA management requirements.** The implementation must query records, append this node's IP and delete its old value precisely, while preserving other nodes' addresses. An API that only replaces a domain's single IP does not meet LiteGate's multi-node RRset contract. Repeated synchronization must be idempotent. Enable `sync_a` for IPv4 and keep `sync_aaaa: false` unless AAAA support is also confirmed.
+**DDNS adds A/AAAA management requirements.** DDNS points the hostnames of loaded sites at the gateway automatically, so HTTP-01 / TLS-ALPN-01 issuance does not require adding A/AAAA records by hand in the provider console (see [DDNS](ddns.md)). The implementation must query records, append this node's IP and delete its old value precisely, while preserving other nodes' addresses. An API that only replaces a domain's single IP does not meet LiteGate's multi-node RRset contract. Repeated synchronization must be idempotent. Enable `sync_a` for IPv4 and keep `sync_aaaa: false` unless AAAA support is also confirmed.
 
 **ECH adds HTTPS DNS record requirements.** The API, account permissions and selected libdns implementation must support HTTPS (type 65), read and write ECH parameters, and preserve unmanaged records during rotation and withdrawal. Ordinary HTTPS certificate issuance does not require these DNS records. Publication is only one part of ECH; see the [ECH guide](ech.md) for gateway, client and resolver requirements. ECH does not require DDNS: A/AAAA can be maintained manually.
 
@@ -84,7 +84,7 @@ ddns:
 
 With DDNS enabled, `domains` matches loaded Site / Stream hosts; wildcard selectors do not create wildcard DNS records. See [DDNS](ddns.md) for synchronization behavior.
 
-The adapter consumes `zone`, `ttl`, `timeout` and `polling_interval`. Host settings `secret_token`, `propagation_wait`, `skip_propagation_check`, `disable_complete_propagation` and `recursive_nameservers` are also kept out of provider decoding. When `zone` is omitted, SOA lookup discovers the authoritative zone. See [ECH](ech.md) for HTTPS publication, and check actual HTTPS support in your provider.
+The adapter consumes `zone`, `ttl`, `timeout` and `polling_interval`. Host settings `secret_token`, `propagation_wait`, `skip_propagation_check`, `disable_complete_propagation`, `recursive_nameservers` and `dns_transport` are also kept out of provider decoding. When `zone` is omitted, SOA lookup discovers the authoritative zone. See [ECH](ech.md) for HTTPS publication, and check actual HTTPS support in your provider.
 
 ## 4. Verify and troubleshoot
 
@@ -104,4 +104,4 @@ The provider should appear in `plugins list`. `-t` checks configuration, fields 
 | Zone not found | Check the authoritative zone and set `zone` explicitly if needed |
 | HTTPS operation failure | Check HTTPS support in the API and implementation |
 
-If libdns has no implementation, write a custom DNS plugin. If only DNS-01 is needed and lego has an implementation, use the lego bridge example. See the [DNS Provider Plugin Authoring Guide](../../dns-provider-plugin-guide.md).
+If libdns has no implementation, write a custom DNS plugin; see the [DNS Provider Plugin Authoring Guide](../../dns-provider-plugin-guide.md).

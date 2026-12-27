@@ -100,7 +100,7 @@ The default address is loopback. To let Navicat on other LAN computers connect t
 ```bash
 litegate forward \
   --remote https://forward.example.com \
-  --local 192.168.50.20:3306 \
+  --local 192.168.50.20:3306 --allow-lan-listen \
   --token-file ./forward.token
 ```
 

@@ -82,6 +82,22 @@ LiteGate 依靠非侵入式的 **Docker 容器标签（Labels）** 来解析路�
 > [!TIP]
 > **实例身份**：`version`、`sid`、`zone` 等应作为 Endpoint Metadata，由 Service 的 `discovery.selector.*` 或 IDS 返回的 selector 匹配。
 
+### 自动申请 HTTPS 证书
+
+LiteGate 采用**网关集中管证书、容器只声明域名**的模式，容器标签中**不需要**填写 `certresolver`：
+
+1. **网关侧 `config.yaml`**：开启 `auto_cert.enabled: true`、`auto_cert.email`，并让 `http.https_port: 443`（或 `websecure`）在**容器内直接监听 `443` 端口**（例如 `-p 443:443` 或使用 `host` 网络）。注意：`PublicHTTPSReady` 检查的是网关进程本身是否绑定了 `443`，常见的 `-p 443:8443` 端口映射加 `https_port: 8443` **不会**触发动态站点自动申请证书（非 `443` 端口需改用 `auto_cert.domains` 或 `auto_cert.dns_providers` 显式声明域名）。
+2. **最简自动申证（同时支持 HTTP + HTTPS）**：只需声明公开域名，快捷模式和默认命名路由会自动挂载 `web` 与 `websecure`，网关自动完成 ACME 签发与热加载：
+   ```yaml
+   labels:
+     - "litegate.enable=true"
+     - "litegate.http.host=api.example.com"
+     - "litegate.http.port=8080"
+   ```
+3. **仅允许 HTTPS**：设置 `litegate.http.routers.app.tls.enabled=true`（省略 `entrypoints` 时会自动收敛到 `websecure`）。
+4. **纯 HTTP 不申请证书**：显式设置 `litegate.http.routers.app.entrypoints=web`。
+5. **通配符证书（`*.example.com`）与 Swarm 多副本**：通配符域名需在网关 `auto_cert.dns_providers` 中配置 DNS-01，容器只需写具体子域名即可复用；Swarm 多副本需将标签写在 `deploy.labels` 下，并在 Consul/Litemesh 开启 `roles.cert_storage: true`。
+
 ---
 
 ## 典型部署拓扑架构

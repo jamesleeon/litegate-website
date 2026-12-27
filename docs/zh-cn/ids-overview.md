@@ -1,6 +1,6 @@
 # IDS 是什么，为什么需要它
 
-> 本文是 IDS 的入口与定位文档。契约细节见 [IDS Provider 开发与上线](ids-provider-plugin-guide.md)，Go/WASM 选型见 [Go vs WASM 选型](ids-go-vs-wasm.md)，可抄的场景见 [IDS 配方](ids-recipes.md)。
+> 本文是 IDS 的入口与定位文档。真实请求去了哪里，见 [IDS 决策链路](ids-observability.md)。契约细节见 [IDS Provider 开发与上线](ids-provider-plugin-guide.md)，可抄的场景见 [IDS 配方](ids-recipes.md)。
 
 ## 一句话
 
@@ -20,9 +20,9 @@
 | 决策字段 | 含义 | 内核如何对待 |
 |---|---|---|
 | `Action: Forward/Respond` | 放行或直接响应 | Respond 直接短路，不访问下游 |
-| `Headers` | 注入下游的可信身份头 | 按 `allowed_headers` 白名单投影，敏感头兜底拦截 |
+| `Headers` | 注入下游的业务上下文头 | 保留头受限，敏感命名需 `allowed_headers` 授权；普通非敏感头可以投影 |
 | `Discovery.Selector.Match` | 硬隔离边界，如 `{cluster: a}` | 只允许进入 A 集群，**绝不降级到 B** |
-| `Discovery.Selector.Meta` | 边界内软偏好，如 `{version: v2}` | v2 在则用 v2，不在则回退同边界默认池 |
+| `Discovery.Selector.Meta` | 边界内软偏好，如 `{version: v2}` | v2 在则用 v2，不在则回退同硬边界完整合格池，可能包含其他版本 |
 | `RateLimit{Key, RequestsPerSecond}` | 按业务主体的动态限额 | Forward 后、Action 前执行，超限直接 429 |
 
 Provider 是**按名懒加载的并发单例**；路由 `options` 每次调用传入当前值的副本，因此站点配置或服务标签热更新后**无需重启**。
@@ -42,28 +42,28 @@ Provider 是**按名懒加载的并发单例**；路由 `options` 每次调用�
 | 位置 | 通用请求管线中 | 路由匹配后、Action 执行前的边界 |
 | 输出 | 不透明地改写 req/resp | 类型化决策，内核可理解并强制 |
 | **能否选后端** | **不能** | **能**（Selector 硬边界 + Meta 软偏好） |
-| 信任模型 | 较宽松 | 剥离客户端伪造的内部头，只投影重新生成且白名单内的值 |
+| 信任模型 | 依中间件实现 | 剥离客户端伪造的内部头；投影受保留头和敏感名授权规则约束 |
 | 典型职责 | 跨切面加工 | 身份裁决 + 多租户选路 + 按主体限流 |
 
-**决定性差异只有一句：IDS 的输出会喂给服务发现，middleware 不能选后端。** 认证 + 多租户选路 + 按主体配额，在一个业务中立的契约里一次完成——这是 IDS 存在的理由，也是它无法用一个普通中间件替代的原因。
+**在 LiteGate 的扩展契约中，IDS 的输出会直接喂给服务发现。** 身份裁决、实例筛选和按主体速率限制在一个类型化契约中完成，由宿主执行；其他网关也能通过中间件、脚本或模块组合实现类似效果。
 
 ## 为什么不把它做成一个 middleware
 
 1. **落点固定**：必须在"匹配之后、发现之前"运行，且要产出结构化决策，而不是一个通用的 `ServeHTTP` 包装。
 2. **决策可被内核推理**：Forward/Respond + Selector/Meta/RateLimit/Headers 是类型化的，内核据此做白名单投影、把 Selector 当硬隔离边界、对敏感头兜底。中间件只是不透明改请求，内核无从判断它做了什么。
-3. **信任边界**：IDS 先剥离客户端传入的内部身份头（`X-Lito-Verified`、`X-Request-Source` 等），只放行插件重新生成且在白名单内的头。
+3. **信任边界**：IDS 先剥离客户端传入的内部身份头（`X-Lito-Verified`、`X-Request-Source` 等）。保留头受限，敏感命名需显式白名单授权，普通非敏感头可以投影。
 4. **单一裁决**：一条路由恰好一个 IDS，而中间件是一条链。
 
 ## 对标其他网关
 
-| 方案 | 形态 | 能否选后端 | 说明 |
-|---|---|---|---|
-| **LiteGate IDS** | 进程内（Go）或进程内沙箱（WASM） | ✅ | 授权 + 选路 + 按主体限流一体，业务中立 |
-| Envoy `ext_authz` | 进程外 RPC | ❌ | 多一跳延迟与运维，只能 allow/deny，选不了后端集群 |
-| Nginx `auth_request` | 子请求 | ❌ | 只有放行/拒绝，无类型化决策与选路 |
-| Kong plugins | 中间件式 | ❌ | 本质是请求加工链，非专门的选路裁决 |
+| 方案 | 实现类似效果的路径 | 与 IDS 的区别 |
+|---|---|---|
+| **LiteGate IDS** | Go Provider 返回结构化决策，宿主执行实例筛选、限流、Header 投影及可选响应回调 | 统一决策契约；不能替换 Router 已选中的 Service |
+| NGINX | auth_request_set 提取认证结果，组合变量、上游配置或扩展模块 | 需组合执行阶段及策略，不是统一 IDS 契约 |
+| Caddy | Forward Auth、后续路由、动态上游或自定义 Go 模块 | 可实现类似业务效果，需选择模块和约定上下文 |
+| Traefik | ForwardAuth、多层路由、Service 和限流中间件 | 可认证后选服务；与请求级实例筛选契约不同，Provider 范围需核对 |
 
-**头条卖点**：别的网关的授权钩子都停在 allow/deny，IDS 的决策**直接驱动服务发现**。
+**差异定位**：业务身份 → 实例硬边界/软偏好 → 动态限额，由网关统一执行并提供[真实请求诊断](ids-observability.md)。不应宣传其他网关只能 allow/deny 或无法选后端。
 
 ## 什么时候该用 IDS
 
@@ -77,17 +77,16 @@ Provider 是**按名懒加载的并发单例**；路由 `options` 每次调用�
 - 与业务身份无关的通用加工：CORS、压缩、静态限流、统一改头。
 - 标准 JWT/API-Key 鉴权且无需选路——直接用内置鉴权中间件。
 
-## 两种实现层
+## Provider 实现
 
-IDS Provider 有两种写法，覆盖不同场景，详见 [Go vs WASM 选型](ids-go-vs-wasm.md)：
-
-- **Go Provider**：可信、可访问 Redis/DB/HTTP、性能最高。所有需要外部查询的主力路径。
-- **WASM Provider**：沙箱隔离、多语言（Rust 等）、免网关重建即可热部署。**仅做自包含计算**（验签、验 JWT、静态策略、头/限流 Key 变换），宿主不提供 I/O。
+- **JavaScript 脚本**（`provider: js`）：放进 `plugins/ids` 即可使用，修改后自动生效。不能访问网络、读取请求体或处理响应回调。适合租户信息已在令牌或配置里的场景。
+- **Go Provider**：编译进网关，可访问 Redis、数据库和 HTTP，支持响应回调。适合需要实时查询租户归属或管理会话的场景。
 
 ## 下一步
 
+- 判断是否适合你的 SaaS，了解架构、部署模型和故障行为 → 官网“IDS 架构与选型”页（源码 `website/ids.html`）
+- 几分钟跑通按租户选集群 → 可运行样例（`examples/ids-saas-routing/README.md`）
+- 设计登录、刷新和退出 → [SaaS 登录与集群选路](ids-saas-session-guide.md)
 - 理解契约与安全边界 → [IDS Provider 开发与上线](ids-provider-plugin-guide.md)
-- 决定用 Go 还是 WASM → [Go vs WASM 选型](ids-go-vs-wasm.md)
 - 抄一个端到端场景 → [IDS 配方](ids-recipes.md)
 - 写 Go Provider → [IDS Provider 插件开发与配置](ids-provider-plugin-guide.md)
-- 写 WASM Provider → [IDS WASM 插件开发指南](ids-wasm-plugin-guide.md)

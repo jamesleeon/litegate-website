@@ -79,6 +79,10 @@ draft ──validate──> validated ──publish──> active
 
 > 说明：保存或删除时，若已存在 `draft`/`validated`/`failed` 的工作版本，会复用同一条草稿并把状态重置回 `draft`，**不会**丢失你之前暂存的改动。
 
+逐文件编辑时，LiteGate 比较上次编辑时的线上基准、当前草稿和最新线上文件。只在线上变动的文件会随下一次编辑合入草稿，草稿中的独立修改和删除会保留。同一文件两边变成不同内容，或一边删除而另一边修改时，编辑返回 HTTP 409。此时请比较 `GET /api/releases/{id}/diff` 中的差异，手动合并后将**完整文件集合**提交到 `POST /api/releases`，再重新审核。全量提交和快照导入仍会替换整个草稿。
+
+`GET /api/releases/history` 的 `active_release_id` 指向当前生效的发布版本。`rollback_of` 记录回滚目标，回滚失败不会成为可编辑草稿。`created_by`、`updated_by`、`validated_by` 和 `published_by` 分别记录创建人、最后编辑人、显式校验人和发布人。再次编辑会清除之前的校验记录。共享 API 密钥和 MCP 操作分别标记为 `api-token` 和 `mcp-autopilot`。
+
 ---
 
 ## 4. 在 Dashboard 中使用
@@ -148,7 +152,24 @@ draft ──validate──> validated ──publish──> active
 ]
 ```
 
+### 发布前对比请求行为
+
+从 Dashboard 的配置发布历史点击“发布草稿”，可以先查看当前配置和草稿对相同请求的处理结果。默认从两份配置的静态 HTTP 路由生成匿名样本，优先覆盖变更路由，最多 100 条。自动样本无法覆盖所有条件。通配域名、请求头、身份和服务发现等场景可在“自定义请求用例”中粘贴与 `litegate test` 相同格式的 YAML。
+
+```yaml
+tests:
+  - name: anonymous
+    request: {host: app.test, path: /admin, protocol: https}
+    expect: {status: 401}
+  - name: head
+    request: {host: app.test, path: /api/orders, method: HEAD}
+```
+
+接口 `POST /api/releases/{id}/impact` 使用与发布相同的 `X-Release-Revision`。空请求体生成样本，传入 YAML 会替换自动样本（最多 128 KiB、100 条）。`expect` 检查草稿。接口不写配置。版本冲突时重新获取差异并审核。结果中的候选实例来自静态地址或用例的 `instances`，不查询在线注册中心，不请求真实后端。两侧共用当前主配置，模拟不覆盖动态标签路由、真实凭证验证或 TCP 流量。未验证的步骤和未覆盖的路由需要另行检查。线上配置加载失败时，响应的 `baseline_error` 给出原因，结果仅针对草稿，Dashboard 中确认后仍可发布。草稿加载失败时返回 HTTP 400。预览是辅助审核，API 发布不强制要求运行模拟。
+
 **发布示例（curl，使用 API Token）：**
+
+审核差异后，在 read 命令处粘贴同一次 diff 响应头中的 X-Release-Revision。该值覆盖整个草稿和线上站点、流配置。缺少版本号返回 HTTP 428，版本冲突返回 HTTP 409。冲突后请重新审核差异。MCP 的 publish_release 须传入 get_release_diff 返回的 revision。
 
 ```bash
 # 1. 校验
@@ -156,11 +177,13 @@ curl -X POST -H "X-API-Key: $TOKEN" \
   http://127.0.0.1:9999/api/releases/20260627-153411-a1b2c3d4/validate
 
 # 2. 查看 diff
-curl -H "X-API-Key: $TOKEN" \
+curl -i -H "X-API-Key: $TOKEN" \
   http://127.0.0.1:9999/api/releases/20260627-153411-a1b2c3d4/diff
 
 # 3. 发布
+read -r REVISION
 curl -X POST -H "X-API-Key: $TOKEN" \
+  -H "X-Release-Revision: $REVISION" \
   http://127.0.0.1:9999/api/releases/20260627-153411-a1b2c3d4/publish
 
 # 4. 出问题，回滚到上一版

@@ -8,6 +8,8 @@
 
 ---
 
+从内嵌 FrankenPHP 迁移时，保留原站点根目录，并配置独立的 PHP-FPM 上游。
+
 ## 1. 最小配置(TCP)
 
 假设 php-fpm 监听在 `127.0.0.1:9000`,站点代码在后端机器的 `/var/www/html`:
@@ -45,6 +47,10 @@ action:
 ```
 
 > Unix Socket 仅适用于 LiteGate 与 PHP-FPM 所在系统都支持 Unix Domain Socket 的场景。Windows 部署建议使用 `fastcgi://127.0.0.1:9000`；Windows Named Pipe 不是 Unix Socket，当前不作为 FastCGI upstream 支持。
+
+FastCGI Unix 上游暂不支持主动健康检查，请保持 `health_check.enabled` 关闭。
+开启时会在加载配置阶段明确报错，TCP 和 Unix socket 混合的上游列表也适用。
+普通 Unix FastCGI 转发及被动失败处理仍可正常使用。
 
 ---
 

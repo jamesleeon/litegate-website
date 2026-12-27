@@ -46,3 +46,17 @@ Files and precompressed sidecars smaller than 32 KiB use an in-memory LRU and wr
 With compression enabled, compressible static files from 256 B through 1 MiB cache their encoded bytes under the same content-cache budget. File-version changes and root invalidation regenerate these results. Larger files retain streaming compression.
 
 Dynamic compression bypasses Range requests, 206 responses, existing content encodings, SSE, noncompressible Content-Type values, and responses whose known Content-Length is below 256 B. Unknown-length streams are not additionally buffered for the size threshold. gzip, br, and zstd append an encoding suffix to ETag while preserving W/ for weak validators. Vary retains existing values and includes Accept-Encoding.
+
+## Per-site and per-route settings
+
+```yaml
+compress: true
+compression:
+  encodings: [br, gzip]
+  min_length: 1024
+  gzip_level: 2
+  brotli_level: 4
+  zstd_level: 1
+```
+
+List encodings in server preference order. Defaults are zstd, br, gzip and a 256-byte minimum for known-length bodies. Unknown-length responses stream immediately. Level ranges are gzip 1–9, Brotli 0–11 and Zstd 1–4.

@@ -46,27 +46,27 @@ LiteGate outputs rich L7 routing and networking metadata variables in standard J
 
 ## 3. Collection Modes & Performance
 
-Access logs support three output targets (`stdout` / `file` / `webhook`), which can be enabled simultaneously. However, their impact on the request hot path differs **drastically** — choose by scenario:
+Access logs support three output targets (`stdout` / `file` / `webhook`), which can be enabled simultaneously:
 
 | Output Target | Write Mode | Impact on Request Performance | Use Case |
 | :--- | :--- | :--- | :--- |
-| `webhook` | **Asynchronous** (memory copy + non-blocking enqueue, background batched POST) | Near zero, **does not block requests** | **Production default (centralized)** |
-| `file` | Synchronous disk write (incl. rotation I/O) | Written synchronously inside the request goroutine, **occupies the hot path** | Low request volume / local debugging |
-| `stdout` | Synchronous console write | Written synchronously inside the request goroutine, **occupies the hot path** | Development debugging |
+| `webhook` | Background batched POST | Formatting, copying and enqueueing | Remote analysis without local files |
+| `file` | Background buffered writes and rotation | Formatting and enqueueing | Local retention and collector ingestion |
+| `stdout` | Background buffered output; console formatting processes individual records | Formatting and enqueueing | Container collection and debugging |
 
-> ⚠️ **Important**: only `webhook` is asynchronous; both `stdout` and `file` are written **synchronously** inside the request goroutine. In high-throughput production, disable `stdout` and `file` and keep only `webhook` — otherwise synchronous I/O becomes a forwarding bottleneck.
+All three destinations perform I/O in background workers. Request handling still extracts fields, formats records and enqueues them without blocking. Bounded queues drop records when full. Disable stdout and files when only remote analysis is needed to avoid duplicate output.
 
 **Two recommended deployment modes:**
 
-1. **Centralized Mode (production default, recommended)**: Use `webhook` to asynchronously push logs to a unified MQ ingress service, then have an independent consumer persist them (e.g. OpenObserve / Elasticsearch). Delivery is *best-effort* — when the queue is full or the downstream is unavailable, logs are **dropped rather than blocking**, guaranteeing zero impact on LiteGate's forwarding performance.
+1. **Centralized Mode**: Use `webhook` to asynchronously push logs to a third-party log service or MQ ingress for analysis or storage. Delivery is best-effort; queue overflow or failed sends can lose records.
 
     ```yaml
     log:
       format: json
       access_log:
         enabled: true
-        stdout: false       # disable in production to avoid sync console writes on the hot path
-        file_enabled: false # disable in production to avoid sync disk I/O on the hot path
+        stdout: false       # send only to the remote service
+        file_enabled: false # do not write local log files
         webhook:
           enabled: true
           url: http://<mq-ingress>/access-log  # MQ ingress that enqueues and returns immediately
@@ -74,7 +74,7 @@ Access logs support three output targets (`stdout` / `file` / `webhook`), which 
           interval: 1s      # batch flush interval, default 1s
     ```
 
-2. **File Mode (low request volume only)**: No external dependency, writes straight to disk with built-in rotation/cleanup. Because writes are **synchronous**, only recommended for low traffic or when no centralized logging platform is available.
+2. **File Mode**: Background buffered writes with built-in rotation/cleanup. An independent collector can read these files. Plan disk and collector capacity for the expected log volume.
 
     **Safe-by-default fallback**: when `file_enabled: true` is set without rotation parameters, the gateway rotates each file at 100 MB and retains only the last 7 days, preventing unbounded disk growth. Tune per available disk space:
 
@@ -110,8 +110,68 @@ log:
     template: '{client_ip} - [{timestamp}] "{method} {uri}" {status} {size_bytes} "{referer}" "{user_agent}" {cost_ms}'
 ```
 
-`template` formats access log stdout and files. Leave it empty to preserve existing output. Application logs still use `log.format`; webhooks and dashboard data remain structured. Rotation, asynchronous output and level filtering still apply.
+Query values in `{uri}` and `{referer}` are written as `REDACTED` (parameter names are kept), so tokens, OAuth codes and API keys never reach disk. Set `raw_query: true` under `access_log` to log them verbatim.
+
+`template` formats access log stdout, files and webhooks consistently. Leave it empty to preserve existing output. Application logs still use `log.format`; dashboard data remains structured. Rotation, asynchronous output and level filtering still apply.
+
+Without a template, webhooks send the built-in JSON object array with `Content-Type: application/json`. JSON object templates also send JSON object arrays, with custom fields per record. Text templates send newline-delimited text with `Content-Type: text/plain; charset=utf-8`. `batch_size` and `interval` apply to all three modes. Existing text-template receivers expecting the old fixed JSON schema should switch to a JSON template or clear the template.
+
+To send only through a webhook, without file or stdout output:
+
+```yaml
+log:
+  access_log:
+    enabled: true
+    stdout: false
+    file_enabled: false
+    template: '{client_ip} {method} {path} {status} {size_bytes} {cost_ms} {trace_id}'
+    webhook:
+      enabled: true
+      url: http://log-service/access-log
+      batch_size: 100
+      interval: 1s
+```
+
+The receiver parses the request body line by line using the same template escaping rules. Delivery remains best-effort: queue overflow or failed sends can lose logs; there is no persistent retry queue.
+
+### Custom JSON objects and batching
+
+A JSON object `template` is compiled at startup. Each record contains only the configured fields, with JSON escaping handled by LiteGate. Webhooks always send a standard JSON object array, even for a single record. Receivers parse JSON once and iterate over the objects.
+
+```yaml
+log:
+  access_log:
+    enabled: true
+    stdout: false
+    file_enabled: false
+    template: '{"timestamp":"{timestamp}","client_ip":"{client_ip}","method":"{method}","path":"{path}","status":{status},"size_bytes":{size_bytes},"cost_ms":{cost_ms},"trace_id":"{trace_id}","user_agent":"{user_agent}"}'
+    webhook:
+      enabled: true
+      url: http://log-service/access-log
+      batch_size: 100
+      interval: 1s
+```
+
+Complete `status`, `size_bytes`, `cost_ms` and `geo_asn` placeholders produce numbers, including quoted complete placeholders. Placeholders embedded in larger strings remain strings. Other fields produce strings; missing strings are empty, and JSON timestamps use RFC3339Nano. Nested objects, arrays and constants are supported; keys must be static. Stdout and files receive one JSON object per line. Text templates retain their existing behavior.
+
+A batch of 100 records is one POST containing 100 objects, rather than 100 POSTs or an array of encoded JSON strings. At low traffic, `interval` flushes partial batches. A single background dispatcher sends serially; bounded queues drop records when full instead of increasing concurrency without limit.
 
 Fields: `timestamp`, `client_ip`, `method`, `path`, `uri` (including the query), `host`, `status`, `size_bytes`, `cost_ms`, `upstream`, `route`, `site`, `trace_id`, `referer`, `user_agent`. Timestamps use the existing structured log timestamp; costs are milliseconds with fractional precision. Empty Referer and User-Agent values become `-`. Missing values become `-`. Newlines, control characters, quotes and backslashes in field values are escaped to prevent forged log lines. Templates must be single-line; unknown or malformed placeholders fail configuration validation. This uses LiteGate `{field}` syntax rather than Nginx `$variables`.
 
-Restart LiteGate after changing `log.access_log.template`. Only `log.level` is hot-reloadable among global log settings. MCP saves validate the configuration and request a reload, but a successful save does not mean startup-only settings are active. `litegate -init` includes an empty template and a custom template example in its generated configuration.
+Log settings, including the access log template and destinations, take effect on a successful configuration reload. A matching site and route selects its file. A site-only rule handles other routes on that site. Unmatched records use the default outputs.
+
+```yaml
+log:
+  access_log:
+    enabled: true
+    files:
+      - site: example.com
+        route: checkout
+        file: ./logs/checkout.log
+    client_ip: ip_mask
+    request_headers: {X-Request-ID: keep}
+    response_headers: {ETag: keep}
+    cookies: {session: redact}
+```
+
+Structured logs record the named headers and cookies using keep, redact or hash (HMAC-SHA256 with a random per-process key, so hashes are stable within one process but differ across restarts and nodes). For client_ip, ip_mask keeps the IPv4 /24 or IPv6 /48 prefix.

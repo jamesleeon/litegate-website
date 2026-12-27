@@ -25,10 +25,14 @@ Start with installation, quick start and your first site, then use the task refe
 ## Configuration
 
 - [Control API Reference](03-configuration/api.md)
+- [Publish a site through the API](03-configuration/api-publish-site.md)
+- [Caddy admin API comparison and recommendations](03-configuration/api-caddy-comparison.md)
 - [Configuration Structure and Best Practices](03-configuration/config-structure.md)
 - [Entrypoints](03-configuration/entrypoints.md)
 - [Gateway configuration reference (`config.yaml`)](03-configuration/global-config.md)
 - [L4 Stream Guide](03-configuration/l4-guide.md)
+- [Local Development Domains & HTTPS (`litegate dev`)](03-configuration/local-development.md)
+- [Routing Tests and Change Impact (`litegate test`)](03-configuration/config-tests.md)
 - [Rewrite: paths and query parameters](03-configuration/rewrite.md)
 - [Named Services and Configuration Layers](03-configuration/services.md)
 - [Site configuration reference (`sites/*.yaml`)](03-configuration/site-config.md)
@@ -48,6 +52,7 @@ Start with installation, quick start and your first site, then use the task refe
 - [Redirect Action (HTTP Redirection)](04-actions/redirect.md)
 - [Respond Action (Raw Responses)](04-actions/respond.md)
 - [Serve Action (Static File Serving)](04-actions/serve.md)
+- [Enable image thumbnails from disk or OSS](04-actions/image-filter.md)
 - [Status Action (System Status Dashboard)](04-actions/status.md)
 - [Template Action (Server-Side Templates)](04-actions/template.md)
 - [WebDAV Action (File Management Service)](04-actions/webdav.md)
@@ -62,6 +67,7 @@ Start with installation, quick start and your first site, then use the task refe
 - [Forward Auth external authorization](05-middleware/forward-auth.md)
 - [IDS request governance](05-middleware/ids-governance.md)
 - [IP Restriction (Access Control List)](05-middleware/ip-restriction.md)
+- [GeoIP (geographic access control)](05-middleware/geoip.md)
 - [OIDC / OAuth2 Authentication Guide](05-middleware/oidc.md)
 - [Path transformations and redirects](05-middleware/path-and-redirect.md)
 - [Middleware pipeline and chains](05-middleware/pipeline.md)
@@ -76,6 +82,7 @@ Start with installation, quick start and your first site, then use the task refe
 
 - [Auto-Cert (Automated Certificate Management)](06-certificates/auto-cert.md)
 - [Certificate issuance methods and configuration](06-certificates/certificate-application-guide.md)
+- [Upgrading to the native ACME engine (lego removed)](06-certificates/native-acme-migration.md)
 - [Connect CSR certificate delegation](06-certificates/connect-csr-delegation.md)
 - [CredKeeper centralized credential storage](06-certificates/credkeeper.md)
 - [DDNS (Dynamic DNS)](06-certificates/ddns.md)
@@ -107,6 +114,7 @@ Start with installation, quick start and your first site, then use the task refe
 - [Circuit breaking (V2 configuration)](09-advanced/circuit-breaker.md)
 - [Publish an HTTP Service with the CLI](09-advanced/connect-cli-http.md)
 - [Connect scenarios and deployment responsibilities](09-advanced/connect-scenarios.md)
+- [Cloud primary + private standby failover (connect://)](09-advanced/connect-failover.md)
 - [LiteGate Connect Configuration and Rollout](09-advanced/connect.md)
 - [Event notifications and offline delivery](09-advanced/event-notification.md)
 - [Forward and Connect](09-advanced/forward-and-connect.md)
@@ -116,6 +124,7 @@ Start with installation, quick start and your first site, then use the task refe
 - [Shared port 443: HTTPS and L4 streams](09-advanced/shared-443-l4-stream.md)
 - [SNI routing recipes](09-advanced/sni-routing-recipes.md)
 - [Selecting upstreams and rewriting paths](09-advanced/two-layer-routing.md)
+- [Migrating from Traefik](09-advanced/traefik-migration.md)
 - [WebSocket Proxying](09-advanced/websocket.md)
 
 ## Deployment
@@ -147,6 +156,7 @@ Start with installation, quick start and your first site, then use the task refe
 - [Discovery: Services and registration tags](cookbook/05-discovery.md)
 - [Named request matchers](cookbook/06-matchers.md)
 - [Configuration cookbook](cookbook/README.md)
+- [File services: copy-ready Serve, List and WebDAV](cookbook/09-file-services.md)
 
 
 - [Large transfers, bandwidth limits and request body protection](05-middleware/bandwidth.md)

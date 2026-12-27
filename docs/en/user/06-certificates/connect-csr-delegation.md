@@ -61,7 +61,7 @@ sequenceDiagram
 ## 2. Private key lifecycle
 
 ### 2.1 Generated locally, never leaves
-- **Where**: the private key is generated on the Private node by `internal/certmanager` with Go's standard cryptography (ECDSA P-256 by default, or RSA-2048/4096).
+- **Where**: the private key is generated on the Private node by `internal/certmanager` with Go's standard cryptography (ECDSA P-384 by default, or RSA-2048/4096).
 - **Protocol constraint**: the Connect control-plane `CSRAckPayload` has **no private key field**. The Cloud can't send private keys, and the Private node never uploads one.
 - **In memory**: the private key is used only by the Private process's TLS layer.
 

@@ -42,10 +42,29 @@ make reset_env
 
 ## 可选构建
 
-- `make linux-wasm`：编入实验性 IDS WASM 支持，LiteGate 文件名增加 `_wasm`。也有 `windows-wasm`、`arm-wasm`、`mac-wasm` 和 `all-wasm`。普通构建不含 WASM，CredKeeper 不带该后缀。
-- `make linux H2PATCH=1`：编入 HTTP/2 写合并补丁；LiteGate 文件名增加 `_h2coalesce`，版本增加 `+h2coalesce.1`。默认使用官方标准库；补丁严格校验工具链版本和源码哈希，当前固定列表为 Go 1.27.1，不匹配会失败。可与 WASM 目标组合。
+图片过滤默认编入，可通过 `IMAGE_FILTER=0` 或 Go 标签 `noimagefilter` 裁剪。站点配置见[如何开启图片缩略图](../04-actions/image-filter.md)。
+
+HTTP/3、NATS、Kubernetes 和 JavaScript 插件默认编入。可分别用 `HTTP3=0`、`NATS=0`、`K8S=0`、`JS=0` 排除，也可组合：
+
+```bash
+make linux HTTP3=0 NATS=0 K8S=0
+make windows HTTP3=0 K8S=0
+make linux JS=0
+go build -tags 'nohttp3,nonats,nok8s' -o litegate ./cmd/litegate
+```
+
+`JS=0` 会排除 Ekuma 与 JS 插件适配器。直接构建可执行
+`go build -tags nojs ./cmd/litegate`。标准 Docker 构建可传
+`--build-arg BUILD_TAGS=nojs`。精简版会拒绝启用 JS 插件的配置和
+`litegate plugins validate-js` 命令，Go 插件仍可使用。
+
+这些选项可与 `BUILD_TAGS`和 `H2PATCH=1` 组合。关闭 HTTP/3 后保留 HTTP/1.1、HTTP/2，不监听 H3 UDP 端口，也不发布 H3 可用状态。`nok8s` 构建遇到启用的 Kubernetes catalog 或 `providers.k8s` 时会在启动或主配置重载阶段报错。关闭 NATS 后，其插件 action 和通知传输不再注册。重新编译时省略上述开关（或设为 `1`）即可恢复。
+
+- `make linux H2PATCH=1`：编入 HTTP/2 写合并补丁：响应 HEADERS 与首个 DATA 分块同批提交，并扩大连接写缓冲，使每个满 16 KiB 的 DATA 帧只占一个 TLS record（原先拆成两个），64 KiB 响应的 socket 写次数约从 10 次降到 6 次。LiteGate 文件名增加 `_h2patch`，版本增加 `+h2patch`。默认使用官方标准库；补丁严格校验工具链版本和被修改源码文件的哈希，当前固定列表为 Go 1.27.3，不匹配会失败。
 - `make h2patch-overlay`：仅生成补丁 overlay；`make h2patch-test`：测试补丁及标准库 HTTP/2 / HTTP，默认带 `-race`，需要支持 race 的本机工具链及 C 编译器。
 - `make test-backlog`：Windows backlog 回归测试，仅在 Windows 上运行。
+
+ACME 协议由内置的 native 引擎（`pkg/acme`）实现，所有构建都一样，不需要额外的构建标签。lego 引擎已移除，`-tags lego` 不再有任何作用。
 
 ## 不使用 Make
 

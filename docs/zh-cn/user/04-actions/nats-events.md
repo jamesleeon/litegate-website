@@ -113,13 +113,13 @@ routes:
 
 确认凭据绑定租户、订阅身份、流和主题，有效期为两倍 `ack_wait`；过期后等待重投得到新凭据。ACK 可以落在另一网关。每个 consumer 只允许一个未确认事件，失败会重投；处理时间应小于 `ack_wait`，过慢会产生重复。不要把网关写入成功或 `Last-Event-ID` 当业务 ACK：接收到了不等于处理完成了。
 
-永久坏消息（超大、无效 UTF-8、编码后超出缓冲预算）会执行 TERM，只终止该 consumer 的重投，发送 delivery-warning 并继续连接。原始消息仍保留在 LimitsPolicy 流中供排查和其他消费者使用。litegate_nats_terminated_events_total 记录类型与原因；错误日志包含 stream、durable、stream sequence。没有自动死信转发，发布者仍需修复。
+原始消息超出 `sse.max_event_bytes` 或包含无效 UTF-8 时，网关执行 TERM，终止对该 consumer 的重投，发送 delivery-warning 并继续连接。原始消息仍保留在 LimitsPolicy 流中。可靠 SSE 每次只处理一条消息，ACK 信封和 SSE 帧的额外字节不计入在线订阅的 `buffer_bytes`。指标 `litegate_nats_terminated_events_total` 记录类型与原因，错误日志包含 stream、durable 和 stream sequence。
 
-Go 客户端可用仓库的 `pkg/eventclient.Client`，提供 `Resync` 和 `Handle` 回调，包内负责重连和成功后的 ACK；认证头同时用于 GET 和 POST。HTTPClient 不应设置覆盖整个 SSE 请求的总超时。浏览器示例见 [browser-client.js](../../../../examples/nats-events/browser-client.js)，使用 Cookie、串行处理和显式 HTTP ACK。浏览器原生 EventSource 不支持自定义 Authorization 头；跨域需要正确设置 CORS/凭证。401/403 的页面跳转由应用处理。
+Go 客户端可用仓库的 `pkg/eventclient.Client`，提供 `Resync` 和 `Handle` 回调，包内负责重连和成功后的 ACK；认证头同时用于 GET 和 POST。HTTPClient 不应设置覆盖整个 SSE 请求的总超时。浏览器示例见 browser-client.js (`examples/nats-events/browser-client.js`)，使用 Cookie、串行处理和显式 HTTP ACK。浏览器原生 EventSource 不支持自定义 Authorization 头；跨域需要正确设置 CORS/凭证。401/403 的页面跳转由应用处理。
 
 ## 运维边界
 
-配额现在跨同一进程的 action 热重载代数共享，按 NATS 连接名和租户计数，仍不跨进程聚合。action 清理会断开 SSE，但 durable 进度不删除，随机 2–8 秒重连后可继续处理未确认事件。
+配额在同一进程内跨 Action 热重载代数共享，按 NATS 连接名和租户计数。新请求受自身与当前活跃连接中最小上限约束。旧 Action 退役时主动结束 SSE，客户端随机等待 2–8 秒重连后可从 durable 进度继续处理未确认事件。续租失败会以 `lease_lost` 记录断开原因。
 
 `LITEGATE_EVENT_LEASES` 是单独的 JetStream KV 租约桶（不是你的配置源），TTL 为 15 秒，创建时沿用事件流副本数；网关每 5 秒续租。SSE 新连接可直接接管已验证身份的租约，旧连接停止时 NAK 尚未确认的消息；旧进程崩溃时，已取走的消息仍可能等待 ack_wait 才重投。租约丢失会结束当前消费连接。所有节点要访问同一个租约桶，权限需允许消费管理、租约 KV 和 ACK；已有桶的副本数由管理员维护。
 
@@ -135,3 +135,5 @@ reliable.offline_retention 默认 168h（7 天），范围 1m 到 720h（30 天�
 静态 tenant 配合静态 consumer 表示共享一个接收身份，新连接会抢占旧连接。仅用于已认证隔离的单一接收者；多用户路由使用验证后的 consumer_from，不能当作给每个浏览器广播。
 
 MaxAckPending 为 1，每条事件单独 HTTP ACK。吞吐受往返延迟和处理时间限制，50ms 往返理论上约 20 条/秒。适合配置通知；高频业务需要另行设计更大的 pending 窗口或批量 ACK，当前不支持。
+
+可靠 SSE 每次只拉取一条事件，consumer 固定 `MaxAckPending: 1`。当前事件确认后才会投递下一条；未确认的事件在 `ack_wait` 到期后重新投递。批量拉取的条数不可配置。

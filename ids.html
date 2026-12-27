@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IDS 架构与选型 · LiteGate</title>
+<meta name="description" content="面向 SaaS 设计者：判断 LiteGate IDS 是否适合你的多租户架构，了解工作原理、责任边界、故障行为和部署模型，并运行一个完整的租户选路样例。">
+<link rel="alternate" hreflang="zh-CN" href="ids.html">
+<link rel="alternate" hreflang="en" href="en/ids.html">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="ids.css">
+<script>document.documentElement.classList.add("js")</script>
+<script src="main.js" defer></script>
+<script src="ids.js" defer></script>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><span class="brand-mark">L</span>LiteGate</a>
+    <button class="nav-toggle" type="button" aria-label="菜单" aria-expanded="false">☰</button>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="index.html">首页</a>
+      <a href="guide.html">场景指南</a>
+      <a href="features.html">功能列表</a>
+      <a href="ecosystem.html">生态</a>
+      <a href="docs/zh-cn/">文档</a>
+      <a href="en/ids.html" data-lang-switch="en">English</a>
+      <a class="btn-sm" href="https://github.com/jamesleeon/LiteGate">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section class="page-hero">
+  <div class="wrap">
+    <p class="kicker">架构与选型 · 多租户 SaaS</p>
+    <h1>同一个地址，<em>让每个租户去该去的集群</em></h1>
+    <p class="lead">IDS（Identity &amp; Decision Service）让你用一小段自己的代码回答“这个请求属于谁、能不能进、该去哪些实例”，再由网关负责执行。它不是入侵检测。本页帮你判断它是否适合你的 SaaS，以及适合的话怎么落地。</p>
+  </div>
+</section>
+
+<div class="wrap guide-layout">
+
+<nav class="guide-toc" aria-label="本页目录">
+  <p>本页</p>
+  <ol>
+    <li><a href="#fit">适不适合我</a></li>
+    <li><a href="#principle">工作原理</a></li>
+    <li><a href="#architecture">架构与分工</a></li>
+    <li><a href="#models">租户部署模型</a></li>
+    <li><a href="#scenarios">典型场景</a></li>
+    <li><a href="#failure">出故障时会怎样</a></li>
+    <li><a href="#lifecycle">隔离与热更新</a></li>
+    <li><a href="#sample">跑通样例</a></li>
+    <li><a href="#rollout">落地步骤</a></li>
+    <li><a href="#tradeoffs">取舍与限制</a></li>
+  </ol>
+</nav>
+
+<div class="guide-body">
+
+<section class="guide-section" id="fit">
+  <h2>适不适合我</h2>
+  <p>回答四个问题，得到建议。</p>
+
+  <form class="fit-check" data-fit-check>
+    <fieldset><legend>请求到达网关时，能从令牌、签名或会话确定它属于哪个租户吗？</legend>
+      <label><input type="radio" name="identity" value="yes">能</label><label><input type="radio" name="identity" value="no">不能</label></fieldset>
+    <fieldset><legend>不同租户需要不同的集群、版本或限额吗？</legend>
+      <label><input type="radio" name="differs" value="yes">需要</label><label><input type="radio" name="differs" value="no">不需要</label></fieldset>
+    <fieldset><legend>这些集群跑的是同一个服务吗？</legend>
+      <label><input type="radio" name="same" value="yes">是</label><label><input type="radio" name="same" value="no">不是</label></fieldset>
+    <fieldset><legend>判断租户归属时，要查 Redis、数据库或租户平台吗？</legend>
+      <label><input type="radio" name="lookup" value="yes">要</label><label><input type="radio" name="lookup" value="no">不用</label></fieldset>
+    <p class="fit-result" aria-live="polite"><strong></strong><span></span></p>
+    <script type="application/json" data-outcomes>{
+      "pending": ["还没有结论", "答完四个问题后给出建议。"],
+      "identity": ["先解决身份问题", "IDS 依据可信身份做决定。先让请求带上可验证的令牌、签名或会话，再考虑选路。"],
+      "builtin": ["不需要 IDS", "只验证登录的话，用内置的 JWT、OIDC 或 API Key 认证就够了，配置更少。"],
+      "routes": ["用路由，不用 IDS", "IDS 只能在路由选定的服务内挑实例，不能换成另一个服务。请按域名、路径或请求头写成不同路由。"],
+      "js": ["适合用 JavaScript", "将脚本放进 plugins/ids，在路由的 ids.options.script 中指定文件名。使用支持 JavaScript 的 LiteGate 即可运行本页样例。"],
+      "go": ["适合，用 Go 插件", "JavaScript 脚本不能访问网络，查外部系统需要 Go 插件，并编译进网关。选路逻辑可以先用本页样例验证。"]
+    }</script>
+  </form>
+
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>你的情况</th><th>建议</th><th>原因</th></tr></thead>
+    <tbody>
+      <tr><td>大客户独占集群，其他客户共享</td><td><span class="verdict yes">适合</span></td><td>核心场景：域名和接口不变，按租户限定集群</td></tr>
+      <tr><td>部分租户先用新版本</td><td><span class="verdict yes">适合</span></td><td>版本作为偏好，缺少新版本时留在本集群</td></tr>
+      <tr><td>按套餐给租户限流</td><td><span class="verdict yes">适合</span></td><td>限额由插件按租户给出，按路由分别计算</td></tr>
+      <tr><td>所有租户共用一套服务，只需登录验证</td><td><span class="verdict no">不需要</span></td><td>内置认证已经够用</td></tr>
+      <tr><td>租户很少，每个租户有自己的域名</td><td><span class="verdict no">通常不需要</span></td><td>每个域名写一条固定路由更直接</td></tr>
+      <tr><td>不同租户要进入不同的服务</td><td><span class="verdict no">不适合</span></td><td>IDS 不能更换路由已选定的服务</td></tr>
+      <tr><td>希望网关保证数据库隔离</td><td><span class="verdict no">不够</span></td><td>网关只传递租户标识，数据隔离由应用负责</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="guide-section" id="principle">
+  <h2>工作原理</h2>
+  <p>插件只<strong>做决定</strong>，网关负责<strong>执行</strong>。插件不转发流量，也不返回后端地址，只返回一份结构固定的决策。网关因此能检查它、记录它，并在集群不存在时拒绝请求，而不是随便找一台机器。</p>
+
+  <h3>选一个请求，看它怎么走</h3>
+  <div class="sim" data-sim data-skipped="不执行">
+    <div class="sim-controls" role="group" aria-label="选择请求">
+      <button class="tab" type="button" data-case="acme" aria-pressed="true">acme · 独占集群</button>
+      <button class="tab" type="button" data-case="beta" aria-pressed="false">beta · 共享集群</button>
+      <button class="tab" type="button" data-case="delta" aria-pressed="false">delta · 偏好的版本不存在</button>
+      <button class="tab" type="button" data-case="orphan" aria-pressed="false">orphan · 集群未部署</button>
+      <button class="tab" type="button" data-case="gamma" aria-pressed="false">gamma · 超出限额</button>
+      <button class="tab" type="button" data-case="forged" aria-pressed="false">beta 冒充 acme</button>
+      <button class="tab" type="button" data-case="unknown" aria-pressed="false">未知租户</button>
+    </div>
+    <ol class="sim-steps" aria-live="polite">
+      <li><b>认证</b><span>令牌有效，租户是 acme</span></li>
+      <li><b>IDS 插件</b><span>放行，必须在 cluster=acme，优先 version=v2</span></li>
+      <li><b>租户限流</b><span>没有设置限额</span></li>
+      <li><b>筛选实例</b><span>集群内 2 个实例，其中 1 个是 v2</span></li>
+      <li><b>结果</b><span>200，由 acme-v2 处理</span></li>
+    </ol>
+    <div class="pool" aria-label="orders 服务的实例">
+      <div><p>cluster=acme</p><i data-instance="acme-v1">acme-v1</i><i data-instance="acme-v2" class="hit">acme-v2</i></div>
+      <div><p>cluster=shared</p><i data-instance="shared-1">shared-1</i><i data-instance="shared-2">shared-2</i></div>
+    </div>
+    <script type="application/json" data-cases>{
+      "acme": {"steps": ["令牌有效，租户是 acme", "放行，必须在 cluster=acme，优先 version=v2", "没有设置限额", "集群内 2 个实例，其中 1 个是 v2", "200，由 acme-v2 处理"], "hit": ["acme-v2"]},
+      "beta": {"steps": ["令牌有效，租户是 beta", "放行，必须在 cluster=shared", "没有设置限额", "集群内 2 个实例", "200，由 shared-1 或 shared-2 处理"], "hit": ["shared-1", "shared-2"]},
+      "delta": {"steps": ["令牌有效，租户是 delta", "放行，必须在 cluster=shared，优先 version=v2", "没有设置限额", "共享集群没有 v2，回退到本集群的全部实例，不会去 acme 的 v2", "200，由 shared-1 或 shared-2 处理"], "hit": ["shared-1", "shared-2"]},
+      "orphan": {"steps": ["令牌有效，租户是 orphan", "放行，必须在 cluster=not-deployed", "没有设置限额", "没有符合条件的实例，不会改去其他集群", "503"], "hit": [], "stop": 4},
+      "gamma": {"steps": ["令牌有效，租户是 gamma", "放行，必须在 cluster=shared，每秒 2 个请求", "超出限额，拒绝", "", "429"], "hit": [], "stop": 4},
+      "forged": {"steps": ["删除客户端自带的 X-Tenant-ID: acme，按令牌写入 beta", "放行，必须在 cluster=shared", "没有设置限额", "集群内 2 个实例", "200，由 shared-1 或 shared-2 处理"], "hit": ["shared-1", "shared-2"]},
+      "unknown": {"steps": ["令牌有效，但租户不在名单里", "直接响应，拒绝", "", "", "403"], "hit": [], "stop": 4}
+    }</script>
+  </div>
+  <p>以上结果都来自本页的<a href="#sample">可运行样例</a>，你可以在自己的电脑上重现。</p>
+
+  <h3>插件能决定什么</h3>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>决策</th><th>含义</th><th>网关怎样执行</th></tr></thead>
+    <tbody>
+      <tr><td>放行或直接响应</td><td>继续转发，或立即返回 401、403 等</td><td>直接响应时不访问后端</td></tr>
+      <tr><td>必须满足（<code>Match</code>）</td><td>例如 <code>cluster=acme</code></td><td>没有符合的实例就返回 503，不跨越边界</td></tr>
+      <tr><td>尽量满足（<code>Meta</code>）</td><td>例如 <code>version=v2</code></td><td>没有时回退到边界内的全部合格实例，可能是其他版本</td></tr>
+      <tr><td>租户限额</td><td>限流对象和每秒请求数</td><td>选实例之前执行，超出返回 429</td></tr>
+      <tr><td>请求头</td><td>告诉后端租户是谁</td><td>保留头不可覆盖，敏感名称须在配置中允许</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="callout"><strong>隔离要求必须用 Match。</strong>合规、独占集群、数据驻留都属于“不满足就不能服务”。写成 Meta 的话，实例缺失时请求会进入其他实例。</div>
+</section>
+
+<section class="guide-section" id="architecture">
+  <h2>架构与分工</h2>
+  <div class="figure-scroll">
+    <div class="flow">
+      <svg viewBox="0 0 800 300" role="img" aria-label="请求依次经过网关的路由、认证、IDS、限流和实例筛选，进入租户所属的集群；插件向租户平台查询归属">
+        <defs><marker id="ids-a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 8 4 0 8z"/></marker></defs>
+        <rect class="zone" x="106" y="20" width="494" height="130" rx="12"/><text class="zone-title" x="120" y="41">网关</text>
+        <g class="node"><rect x="6" y="66" width="72" height="50" rx="9"/><text x="42" y="95" text-anchor="middle">客户端</text></g>
+        <g class="node"><rect x="122" y="66" width="76" height="50" rx="9"/><text x="160" y="95" text-anchor="middle">路由匹配</text></g>
+        <g class="node"><rect x="220" y="66" width="70" height="50" rx="9"/><text x="255" y="95" text-anchor="middle">认证</text></g>
+        <g class="node hub"><rect x="312" y="66" width="76" height="50" rx="9"/><text x="350" y="90" text-anchor="middle">IDS</text><text class="sub" x="350" y="106" text-anchor="middle">执行决策</text></g>
+        <g class="node"><rect x="410" y="66" width="76" height="50" rx="9"/><text x="448" y="95" text-anchor="middle">租户限流</text></g>
+        <g class="node"><rect x="508" y="66" width="76" height="50" rx="9"/><text x="546" y="95" text-anchor="middle">筛选实例</text></g>
+        <path class="edge" d="M486 91H506" marker-end="url(#ids-a)"/>
+        <path class="edge" d="M78 91H118" marker-end="url(#ids-a)"/><path class="edge" d="M198 91H218" marker-end="url(#ids-a)"/><path class="edge" d="M290 91H310" marker-end="url(#ids-a)"/><path class="edge" d="M388 91H408" marker-end="url(#ids-a)"/>
+        <g class="node"><rect x="668" y="28" width="122" height="50" rx="9"/><text x="729" y="52" text-anchor="middle">acme 集群</text><text class="sub" x="729" y="68" text-anchor="middle">cluster=acme</text></g>
+        <g class="node"><rect x="668" y="104" width="122" height="50" rx="9"/><text x="729" y="128" text-anchor="middle">共享集群</text><text class="sub" x="729" y="144" text-anchor="middle">cluster=shared</text></g>
+        <path class="edge" d="M584 84 666 56" marker-end="url(#ids-a)"/><path class="edge" d="M584 98 666 126" marker-end="url(#ids-a)"/>
+        <g class="node warm"><rect x="290" y="206" width="120" height="54" rx="9"/><text x="350" y="230" text-anchor="middle">你的插件</text><text class="sub" x="350" y="247" text-anchor="middle">JavaScript 或 Go</text></g>
+        <path class="edge" d="M341 116V204" marker-end="url(#ids-a)"/><path class="edge" d="M359 206V118" marker-end="url(#ids-a)"/>
+        <text class="lbl" x="332" y="182" text-anchor="end">请求信息</text><text class="lbl" x="368" y="182">决策</text>
+        <g class="node opt"><rect x="500" y="206" width="180" height="54" rx="9"/><text x="590" y="230" text-anchor="middle">租户平台 / Redis</text><text class="sub" x="590" y="247" text-anchor="middle">仅 Go 插件可访问</text></g>
+        <path class="edge" d="M410 233H498" marker-end="url(#ids-a)"/>
+      </svg>
+    </div>
+  </div>
+  <p>插件在网关进程内运行，无需另部署服务。每条启用 IDS 的路由绑定一个 Provider。</p>
+
+  <h3>谁负责什么</h3>
+  <div class="grid grid-3">
+    <div class="card"><h3>网关</h3><ul><li>匹配路由，验证令牌</li><li>执行超时、并发和熔断</li><li>执行选路、限流和请求头规则</li><li>记录每次决策与去向</li></ul></div>
+    <div class="card"><h3>你的插件</h3><ul><li>由身份得到租户归属</li><li>决定放行、集群、版本和限额</li><li>自行管理缓存与外部连接</li><li>未知租户要明确拒绝</li></ul></div>
+    <div class="card"><h3>你的业务系统</h3><ul><li>签发和吊销令牌</li><li>维护租户与集群的关系</li><li>校验用户权限</li><li>隔离租户数据</li></ul></div>
+  </div>
+
+  <h3>信任边界</h3>
+  <ul class="checklist">
+    <li><strong>从可信来源识别租户。</strong>本例中，网关先清除客户端提交的 <code>X-Tenant-ID</code>，再由 JWT 认证将已验证的 <code>tenant_id</code> 写入该头。启用 IDS 本身不会验证令牌。</li>
+    <li><strong>明确哪些请求头由插件写入。</strong>对于 <code>header_projection.allowed_headers</code> 列出的头，插件可以读取原值。转发时，网关删除插件未写入的客户端值，保留网关认证写入的权威身份头。插件不能覆盖 <code>Authorization</code>、<code>Cookie</code> 等保留头。</li>
+    <li><strong>后端只应接受来自网关的流量。</strong>如果后端能被绕过网关直接访问，这些请求头就可以伪造。请用网络策略或 mTLS 限制来源。</li>
+  </ul>
+
+  <h3>JavaScript 还是 Go</h3>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th></th><th>JavaScript 脚本</th><th>Go 插件</th></tr></thead>
+    <tbody>
+      <tr><td>部署</td><td>放入 <code>plugins/ids</code>，在路由上配置 <code>provider: js</code> 和 <code>options.script</code></td><td>编译进网关，更新需替换程序并重启</td></tr>
+      <tr><td>访问 Redis、数据库、HTTP</td><td>不支持</td><td>支持</td></tr>
+      <tr><td>读取请求体</td><td>不支持</td><td>支持，最大 8 MiB</td></tr>
+      <tr><td>处理登录响应</td><td>不支持</td><td>支持</td></tr>
+      <tr><td>适合</td><td>租户信息已在令牌里，或租户表写在配置里</td><td>租户归属要实时查询，或要管理会话</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="guide-section" id="models">
+  <h2>租户部署模型</h2>
+  <p>先确定你要哪种隔离，再看 IDS 在其中做什么。三种模型可以并存，租户升级时只改归属，不改域名和客户端。</p>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>模型</th><th>插件返回</th><th>你要准备</th><th>适用</th></tr></thead>
+    <tbody>
+      <tr><td>全部共享</td><td>租户标识，可加限额</td><td>应用按租户隔离数据</td><td>大量小客户，成本优先</td></tr>
+      <tr><td>共享加独占</td><td><code>cluster=shared</code> 或 <code>cluster=acme</code></td><td>实例带 <code>cluster</code> 标签，维护租户归属</td><td>多数 B2B SaaS，推荐起点</td></tr>
+      <tr><td>全部独占</td><td>每个租户各自的 <code>cluster</code></td><td>自动化开通集群与登记归属</td><td>强合规、按客户交付</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>应用独占不等于数据独占。集群连接哪个数据库由应用部署决定，网关不参与。</p>
+</section>
+
+<section class="guide-section" id="scenarios">
+  <h2>典型场景</h2>
+
+  <div class="case">
+    <h3>客户升级为独占集群</h3>
+    <p>acme 签了企业版，要求独占资源。部署带 <code>cluster=acme</code> 标签的实例，确认健康后，把租户归属从 shared 改为 acme。客户端地址不变，回退时改回即可。</p>
+    <p>注意先迁移数据再切换归属，网关不处理两个集群之间的数据同步。</p>
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/saas.yaml<span class="label">一行切换，热更新生效</span></div>
+<pre><span class="k">options</span>:
+  <span class="c"># tenant.acme: "cluster=shared"</span>
+  <span class="k">tenant.acme</span>: <span class="s">"cluster=acme"</span></pre>
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>选几个租户试用新版本</h3>
+    <p>在同一集群部署 v2，给试点租户设置版本偏好。筛选时如果没有合格的 v2 实例，网关会在同一集群的其他合格实例中选择。整个集群都不可用时返回 503，不会转到其他集群。</p>
+    <p>如果 v1 不能读取 v2 写入的数据，就不能回退，此时把版本写进 Match。</p>
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>插件返回的决策</div>
+<pre>{
+  <span class="k">"action"</span>: <span class="s">"forward"</span>,
+  <span class="k">"discovery"</span>: {<span class="k">"selector"</span>: {
+    <span class="k">"match"</span>: {<span class="k">"cluster"</span>: <span class="s">"shared"</span>},
+    <span class="k">"meta"</span>:  {<span class="k">"version"</span>: <span class="s">"v2"</span>}
+  }}
+}</pre>
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>按套餐限流，防止一个租户拖垮大家</h3>
+    <p>免费版每秒 2 个请求，专业版每秒 50 个。插件按套餐返回限额，网关在访问后端之前执行。</p>
+    <p>用租户 ID 作为 <code>rate_limit.key</code>，同一租户在不同路由上各有一份额度。改用用户 ID 或合作方编号，就能按用户或合作方限流。</p>
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>插件返回的决策</div>
+<pre>{
+  <span class="k">"action"</span>: <span class="s">"forward"</span>,
+  <span class="k">"rate_limit"</span>: {<span class="k">"key"</span>: <span class="s">"gamma"</span>, <span class="k">"requests_per_second"</span>: <span class="s">2</span>}
+}</pre>
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>开放平台，合作方用签名调用</h3>
+    <p>合作方可以用 App ID 和签名调用接口。兼容旧协议时，可用 <code>go build -tags openapi_md5 ./cmd/litegate</code> 启用可选的 <a href="docs/zh-cn/openapi-md5-ids-plugin.md">OpenAPI MD5 插件</a>。默认构建不包含它。该插件只验签，成功后继续执行路由。如果还要按合作方选择集群或设置限额，请在自己的 Go Provider 中一并实现。新协议建议使用 HMAC-SHA256。</p>
+  </div>
+
+  <div class="case">
+    <h3>登录前就要找到集群</h3>
+    <p>登录请求还没有令牌，但需要先送到正确的集群。Go 插件根据租户代码或邮箱域名查询归属，登录成功后再通过响应回调保存会话与集群的关系，后续请求凭令牌查找。</p>
+    <p>登录前的租户代码只用来找集群，不能当作已验证的身份。完整设计见 <a href="docs/zh-cn/ids-saas-session-guide.md">SaaS 登录与集群选路</a>。</p>
+  </div>
+</section>
+
+<section class="guide-section" id="failure">
+  <h2>出故障时会怎样</h2>
+  <p>插件位于每个请求的必经之路，上线前要清楚它失败时的行为。<code>fail_policy</code> 决定插件返回错误时如何处理，默认是 <code>deny</code>。</p>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>发生了什么</th><th>deny（默认）</th><th>allow</th></tr></thead>
+    <tbody>
+      <tr><td>插件返回错误，例如 Redis 连不上</td><td>503</td><td><span class="verdict no">放行</span></td></tr>
+      <tr><td>JavaScript 排队超时，脚本尚未执行</td><td>503</td><td><span class="verdict no">放行</span></td></tr>
+      <tr><td>仅由普通错误或排队超时触发的熔断</td><td>503</td><td><span class="verdict no">放行</span></td></tr>
+      <tr><td>执行超时、panic 或资源超限</td><td>503</td><td>503</td></tr>
+      <tr><td>熔断窗口包含执行超时、panic 或资源超限</td><td>503</td><td>503</td></tr>
+      <tr><td>Provider 或单条路由的并发达到上限</td><td>503</td><td>503</td></tr>
+      <tr><td>目标集群没有可用实例</td><td>503</td><td>503</td></tr>
+      <tr><td>超出租户限额</td><td>429</td><td>429</td></tr>
+      <tr><td>插件明确拒绝</td><td>插件给出的状态码</td><td>插件给出的状态码</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>客户端取消请求或请求自身截止时，网关停止等待，不按 <code>allow</code> 继续转发。取消的调用不计入熔断样本。</p>
+  <div class="callout"><strong>依赖 IDS 隔离租户时，请使用 <code>deny</code>。</strong>出错后按 <code>allow</code> 放行时，网关仍执行路由原有的限制，但缺少插件提供的集群约束和动态限额。只有在缺少这些决策也能安全转发时才使用 <code>allow</code>。</div>
+  <h3>租户平台故障时如何保持可用</h3>
+  <p>使用 <code>deny</code> 不代表租户平台一抖动就全站中断。在 Go 插件里缓存租户归属，并设定明确的有效期：已缓存的租户继续服务，查不到的才拒绝。官方工具包 <a href="docs/zh-cn/ids-provider-plugin-guide.md#缓存与并发回源官方工具包-idskit"><code>idskit</code></a> 提供缓存、并发合并和未命中缓存。缓存有效期也是停用租户后最长的延迟，请按业务能接受的时间设定。</p>
+</section>
+
+<section class="guide-section" id="lifecycle">
+  <h2>隔离与热更新</h2>
+  <h3>一个租户出问题，会不会影响别人</h3>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>资源</th><th>隔离范围</th><th>默认值</th></tr></thead>
+    <tbody>
+      <tr><td>熔断</td><td>Provider + 站点标识 + 路由名</td><td>最近 20 次有效调用中至少 50% 失败，熔断 30 秒</td></tr>
+      <tr><td>单条路由并发</td><td>Provider + 站点标识 + 路由名</td><td>0，默认不单独限制</td></tr>
+      <tr><td>插件总并发</td><td>同名插件的所有路由共用</td><td>100</td></tr>
+      <tr><td>单次执行时间</td><td>每次决策</td><td>500 毫秒，JavaScript 另有 100 毫秒预算，先到期者生效</td></tr>
+      <tr><td>动态限流</td><td>Provider + 站点域名 + 路由名 + <code>rate_limit.key</code></td><td>插件指定限流对象和速率</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>站点标识包含非 80/443 的独立监听端口。动态限流只取站点域名，不含端口。例如同一域名的 8080 和 9090 两个站点分别熔断，但如果 Provider、路由名和限流键相同，就会共享额度。</p>
+  <p>使用 SaaS 站点模板时，每个租户域名独立熔断。多个租户共用同一站点的同一路由时，某个租户的连续错误可能触发整条路由的熔断。对于未知租户，插件应直接响应 403。</p>
+  <p>多条路由共用 <code>js</code> 时，设置 <code>max_route_concurrency</code>，避免一条慢路由占满全部并发。</p>
+
+  <h3>修改时会发生什么</h3>
+  <div class="table-scroll">
+  <table class="cmp ids-table">
+    <thead><tr><th>修改</th><th>是否重启</th><th>正在处理的请求与状态</th></tr></thead>
+    <tbody>
+      <tr><td>路由参数、租户归属</td><td>不需要</td><td>已开始的决策沿用旧参数。Provider、站点标识和路由名不变时，活跃路由保留并发计数与熔断状态。</td></tr>
+      <tr><td>JavaScript 脚本</td><td>不需要</td><td>校验通过后替换，失败时沿用已有的有效版本。固定了 <code>sha256</code> 时需同步更新摘要。</td></tr>
+      <tr><td>Go 插件代码</td><td>需要</td><td>重新编译并替换网关程序</td></tr>
+      <tr><td>移除最后一条引用后，再次引用同名 Provider</td><td>不需要</td><td>旧实例退出后，新实例重新计算熔断。尚未返回的旧调用仍占用并发槽。</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>热更新时，如果路由已闲置至少 10 分钟，没有在途调用，也未处于熔断期，网关可以回收其状态。</p>
+</section>
+
+<section class="guide-section" id="sample">
+  <h2>跑通样例</h2>
+  <p>样例用一个域名和两个集群提供 <code>orders</code> 服务。准备 Python 3 和支持 JavaScript 的 LiteGate 默认构建，确保本机端口 18080、19001–19004 空闲。无需注册中心或 Redis。请在仓库根目录开始，并将 <code>path/to/litegate</code> 换成可执行文件的绝对路径。</p>
+  <div class="code-window terminal">
+    <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal</div>
+<pre><span class="t">$</span> cd examples/ids-saas-routing
+<span class="t">$</span> python verify.py --gateway path/to/litegate
+<span class="s">PASS</span>  acme uses its own cluster, preferring v2
+<span class="s">PASS</span>  beta stays in the shared cluster
+<span class="s">PASS</span>  delta prefers v2 but falls back inside its cluster
+<span class="s">PASS</span>  a forged X-Tenant-ID does not change the cluster
+<span class="s">PASS</span>  missing cluster fails instead of falling back
+<span class="c">... 共 11 项</span></pre>
+  </div>
+  <p>使用 <code>--keep</code> 可跳过自动检查，保持服务运行并打印各租户的 <code>curl</code> 命令。按 Ctrl+C 停止。</p>
+
+  <h3>三个关键文件</h3>
+  <div class="code-stack" data-tabs>
+    <div class="tabs" role="tablist" aria-label="样例文件">
+      <button class="tab" role="tab" id="t-route" aria-controls="p-route" aria-selected="true" type="button">路由</button>
+      <button class="tab" role="tab" id="t-policy" aria-controls="p-policy" aria-selected="false" tabindex="-1" type="button">决策脚本</button>
+      <button class="tab" role="tab" id="t-inst" aria-controls="p-inst" aria-selected="false" tabindex="-1" type="button">实例标签</button>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="p-route" aria-labelledby="t-route">
+      <div class="code-window"><div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/saas.yaml<span class="label">节选</span></div>
+<pre><span class="k">routes</span>:
+  - <span class="k">name</span>: <span class="s">orders-api</span>
+    <span class="k">match</span>: {<span class="k">path_prefix</span>: <span class="s">/api</span>}
+    <span class="k">service</span>: <span class="s">orders</span>
+    <span class="k">auth</span>:                       <span class="c"># 1. 先验证身份</span>
+      <span class="k">type</span>: <span class="s">jwt</span>
+      <span class="k">secret</span>: <span class="s">env://DEMO_JWT_SECRET</span>
+      <span class="k">subject_claim</span>: <span class="s">sub</span>
+      <span class="k">tenant_claim</span>: <span class="s">tenant_id</span>
+    <span class="k">ids</span>:                        <span class="c"># 2. 再决定去向</span>
+      <span class="k">provider</span>: <span class="s">js</span>
+      <span class="k">fail_policy</span>: <span class="s">deny</span>
+      <span class="k">options</span>:
+        <span class="k">script</span>: <span class="s">tenant-router.js</span>
+        <span class="k">request_headers</span>: <span class="s">X-Tenant-ID</span>
+        <span class="k">tenant.acme</span>: <span class="s">"cluster=acme,version=v2"</span>
+        <span class="k">tenant.beta</span>: <span class="s">"cluster=shared"</span>
+        <span class="k">tenant.gamma</span>: <span class="s">"cluster=shared,rps=2"</span>
+        <span class="k">tenant.delta</span>: <span class="s">"cluster=shared,version=v2"</span>
+        <span class="k">tenant.orphan</span>: <span class="s">"cluster=not-deployed"</span>
+        <span class="k">tenant.closed</span>: <span class="s">"disabled"</span></pre></div>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="p-policy" aria-labelledby="t-policy" hidden>
+      <div class="code-window"><div class="code-head"><span class="dots"><i></i><i></i><i></i></span>plugins/ids/tenant-router.js<span class="label">完整脚本</span></div>
+<pre><span class="c">// 根据已验证的租户身份选择集群，由网关执行转发。</span>
+definePlugin({
+  name: <span class="s">"tenant-router"</span>,
+  apiVersion: 1,
+  capabilities: {
+    ids: {
+      evaluate({request, options}) {
+        <span class="k">const</span> deny = (reason) =&gt; JSON.stringify({
+          action: <span class="s">"respond"</span>, reason, response: {status: 403, body: <span class="s">"Forbidden\n"</span>}
+        });
+
+        <span class="k">const</span> tenant = request.headers[<span class="s">"X-Tenant-Id"</span>]?.[0];
+        <span class="k">const</span> plan = tenant &amp;&amp; options[<span class="s">"tenant."</span> + tenant];
+        <span class="c">// 未知租户必须拒绝，不能回退到默认集群。</span>
+        <span class="k">if</span> (!plan) <span class="k">return</span> deny(<span class="s">"tenant_unknown"</span>);
+        <span class="k">if</span> (plan === <span class="s">"disabled"</span>) <span class="k">return</span> deny(<span class="s">"tenant_disabled"</span>);
+
+        <span class="k">const</span> fields = {};
+        <span class="k">for</span> (<span class="k">const</span> item <span class="k">of</span> plan.split(<span class="s">","</span>)) {
+          <span class="k">const</span> [key, value] = item.split(<span class="s">"="</span>);
+          fields[key.trim()] = (value || <span class="s">""</span>).trim();
+        }
+        <span class="k">if</span> (!fields.cluster) <span class="k">return</span> deny(<span class="s">"tenant_misconfigured"</span>);
+
+        <span class="k">const</span> selector = {match: {cluster: fields.cluster}};
+        <span class="k">if</span> (fields.version) selector.meta = {version: fields.version};
+        <span class="k">const</span> decision = {
+          action: <span class="s">"forward"</span>,
+          reason: <span class="s">"tenant_routed"</span>,
+          headers: {<span class="s">"X-Tenant-Ref"</span>: [tenant]},
+          discovery: {selector}
+        };
+        <span class="k">if</span> (fields.rps) {
+          decision.rate_limit = {key: tenant, requests_per_second: Number(fields.rps)};
+        }
+        <span class="k">return</span> JSON.stringify(decision);
+      }
+    }
+  }
+});</pre></div>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="p-inst" aria-labelledby="t-inst" hidden>
+      <div class="code-window"><div class="code-head"><span class="dots"><i></i><i></i><i></i></span>plugins/discovery/inventory.js<span class="label">节选</span></div>
+<pre><span class="c">// 代替 Consul、Litemesh、Docker 或 Kubernetes</span>
+<span class="k">const</span> orders = [
+  {id: <span class="s">"acme-v1"</span>, port: 19001, metadata: {cluster: <span class="s">"acme"</span>, version: <span class="s">"v1"</span>}},
+  {id: <span class="s">"acme-v2"</span>, port: 19002, metadata: {cluster: <span class="s">"acme"</span>, version: <span class="s">"v2"</span>}},
+  {id: <span class="s">"shared-1"</span>, port: 19003, metadata: {cluster: <span class="s">"shared"</span>, version: <span class="s">"v1"</span>}},
+  {id: <span class="s">"shared-2"</span>, port: 19004, metadata: {cluster: <span class="s">"shared"</span>, version: <span class="s">"v1"</span>}}
+];</pre></div>
+    </div>
+  </div>
+  <p><a class="card-link" href="https://github.com/jamesleeon/LiteGate/tree/HEAD/examples/ids-saas-routing">查看完整样例</a></p>
+</section>
+
+<section class="guide-section" id="rollout">
+  <h2>落地步骤</h2>
+  <ol class="flow-steps">
+    <li><strong>确定身份来源</strong><span>哪个令牌字段代表租户，由谁签发，网关如何验证。</span></li>
+    <li><strong>列出硬性要求</strong><span>逐条问“不满足时能不能继续服务”。不能的用 Match，可以的用 Meta。</span></li>
+    <li><strong>给实例加标签</strong><span>在注册信息中加上 <code>cluster</code>，确认每个集群都有健康实例。</span></li>
+    <li><strong>用样例验证选路</strong><span>换成你的租户和集群名称，先不接外部系统。</span></li>
+    <li><strong>接入租户平台</strong><span>需要实时查询时改写为 Go 插件，加上缓存，并约定停用租户多久生效。</span></li>
+    <li><strong>先上一条低风险路由</strong><span>保持 <code>fail_policy: deny</code>，在 Dashboard 的 Logs 中勾选 IDS only，核对决策和实际去向。</span></li>
+    <li><strong>演练故障再扩大范围</strong><span>停掉租户平台、清空一个集群、伪造租户头，确认结果与上面的故障表一致。</span></li>
+  </ol>
+  <h3>上线后关注</h3>
+  <ul class="checklist">
+    <li><code>litegate_ids_decisions_total</code> 统计决策结果 <code>forward</code>、<code>respond</code>、<code>error</code> 和 <code>fail_open</code>。放行不代表后端请求成功。</li>
+    <li><code>litegate_ids_evaluate_duration_seconds</code> 记录网关等待 Provider 作出决策的时间。</li>
+    <li><code>litegate_ids_rejected_total</code> 统计因并发上限或熔断而未执行的调用。按 <code>reason</code> 区分原因。</li>
+    <li><code>litegate_ids_circuit_state</code> 报告同一 Provider 下最严重的熔断状态。0 为关闭，1 为半开，2 为打开。可在 <code>/status/json</code> 的 <code>ids_providers[].open_routes</code> 查看熔断中的路由。</li>
+  </ul>
+</section>
+
+<section class="guide-section" id="tradeoffs">
+  <h2>取舍与限制</h2>
+  <dl class="faq">
+    <dt>为什么不做成普通中间件？</dt>
+    <dd>中间件可以有很多个，各自改写请求，网关不知道改动的含义。IDS 每条路由只有一个，返回固定结构的决策，所以网关能把集群要求当作硬边界执行，也能完整记录原因。</dd>
+    <dt>为什么不能换成另一个服务？</dt>
+    <dd>服务由路由决定，这样看路由配置就知道请求可能去哪里，权限和审计范围也是确定的。需要换服务时，请写成不同路由。</dd>
+    <dt>为什么不允许插件直接返回后端地址？</dt>
+    <dd>那样会绕过服务发现、健康检查和负载均衡，插件出错时还可能把请求送往任意地址。</dd>
+    <dt>能做租户的全局总配额吗？</dt>
+    <dd>不能。IDS 限额按路由分别计算，适合保护后端，不适合计费。跨路由的总量请在业务系统中统计。</dd>
+    <dt>停用租户能立即生效吗？</dt>
+    <dd>取决于插件的缓存有效期。可以用事件通知主动清除缓存，但通知可能丢失，仍需设置有效期兜底。</dd>
+    <dt>gRPC 和 WebSocket 能用吗？</dt>
+    <dd>请求阶段的决策可以。登录场景用到的响应回调只支持普通 HTTP，开启后会拒绝 gRPC 和协议升级请求。</dd>
+    <dt>Go 插件卡住会怎样？</dt>
+    <dd>网关按时结束等待并返回 503，但无法强制终止 Go 代码。卡住的调用会继续占用并发，直到它自己返回，所以所有外部调用都要遵守传入的超时。</dd>
+  </dl>
+
+  <h3>深入阅读</h3>
+  <ul class="more">
+    <li><a href="docs/zh-cn/ids-overview.md"><span class="lvl l1">入门</span>IDS 概览</a></li>
+    <li><a href="docs/zh-cn/ids-recipes.md"><span class="lvl l2">进阶</span>业务决策配方</a></li>
+    <li><a href="docs/zh-cn/ids-saas-session-guide.md"><span class="lvl l2">进阶</span>SaaS 登录与会话</a></li>
+    <li><a href="docs/zh-cn/ids-observability.md"><span class="lvl l2">进阶</span>查看决策链路</a></li>
+    <li><a href="docs/zh-cn/ids-plugin-caveats.md"><span class="lvl l2">进阶</span>插件避坑与上线清单</a></li>
+    <li><a href="docs/zh-cn/ids-provider-plugin-guide.md"><span class="lvl l3">参考</span>插件接口与配置</a></li>
+  </ul>
+</section>
+
+</div>
+</div>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <a class="brand" href="index.html"><span class="brand-mark">L</span>LiteGate</a>
+      <p class="note">单一二进制的 HTTP / TCP 网关。本站由 LiteGate 托管。</p>
+    </div>
+    <div>
+      <h4>了解</h4>
+      <ul>
+        <li><a href="index.html">首页</a></li>
+        <li><a href="features.html">完整功能列表</a></li>
+        <li><a href="ecosystem.html">Lite 生态</a></li>
+        <li><a href="https://github.com/jamesleeon/LiteGate/blob/master/CHANGELOG.md">Changelog</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>文档</h4>
+      <ul>
+        <li><a href="docs/zh-cn/">文档首页</a></li>
+        <li><a href="docs/zh-cn/user/cookbook/README.md">Cookbook 案例集</a></li>
+        <li><a href="docs/zh-cn/user/11-troubleshooting/faq.md">常见问题</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>社区</h4>
+      <ul>
+        <li><a href="https://github.com/jamesleeon/LiteGate">GitHub</a></li>
+        <li><a href="https://github.com/jamesleeon/LiteGate/issues">Issues</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

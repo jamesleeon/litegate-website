@@ -35,6 +35,8 @@ auto_cert:
     saas_template_site: "template.mysaas.com"
 ```
 
+When both limits are unset, new dynamic orders default to 5 certificates per hour and 20 per day. Set a positive `max_certs_per_hour` or `max_certs_per_day` to use your configured limits. Reusing a stored certificate does not consume quota.
+
 ### Parameters
 - **`ask`**: LiteGate sends a GET request to this URL with a `domain` parameter, for example `https://api.mysaas.com/v1/verify-domain?domain=customer1.com`.
 - **`saas_template_site`**: The `site` hostname of a site you have already defined in LiteGate — the key the Loader indexes that site under. Every authorized dynamic domain reuses that site's backend configuration.
@@ -112,10 +114,26 @@ This example listens on local HTTP only. Put an HTTPS reverse proxy in front for
 
 An exact configured HTTPS site can authorize directly without calling ask every time. Dynamic SaaS domains first pass allowed_patterns (if configured), then check Litemesh KV, then fall back to ask. A valid KV entry can bypass ask; omit kv_prefix if ask must decide every dynamic domain. Successful authorization is cached for about 10 minutes. Unbinding does not immediately revoke issued certificates or cached authorization; ask is not per-request application access control.
 
+Denials are cached briefly too, so a scanner repeating the same SNI cannot turn every handshake into a KV lookup or ask request:
+
+- An explicit ask denial (`authorized: false`, 403 or another 4xx) or a missing KV record: the domain is not asked again for 1 minute.
+- ask unavailable (network error, timeout, 5xx, 429, invalid JSON) or a KV lookup error: cached for 10 seconds.
+- At most 16 ask requests run at once. Beyond that the handshake is denied immediately, without queueing or caching; the client can retry.
+- A site change clears the denial cache for that domain. A tenant domain that was visited before it was bound takes effect within 1 minute.
+
+ask requests share one connection pool (keep-alive connections are reused), rebuilt automatically when the `ask_ca` file changes.
+
+A read-only, no-network eligibility check runs at handshake time and refuses two classes of request before the on-demand flow is entered at all — the denial cache and ask are never reached:
+
+- **An unconfigured IP is always refused.** An IP is issued only when explicitly configured as a certificate group, public-HTTPS site, or autocert stream. A scanner hitting the listener on 443 with no SNI (the gateway then uses its own connected local address) lands here and the handshake is dropped.
+- **When on_demand is off, an unknown name is refused** without entering the on-demand flow.
+
+Handshakes denied by policy are logged at Debug only and counted in `litegate_cert_on_demand_denied_total{reason}`, where reason is `not_eligible` (on_demand off, or an IP not explicitly configured as a certificate identity), `pattern` (outside allowed_patterns), `denied`, `lookup_error`, `ask_busy` or `cached`.
+
 ## 4. Practices and caveats
 
 1.  **Security**
-    - **Domain validation**: LiteGate applies strict SNI validation and IDNA normalization, automatically rejecting IP addresses and invalid characters.
+    - **Domain validation**: LiteGate applies strict SNI validation and IDNA normalization, automatically rejecting invalid characters. An IP is issued only when it is explicitly configured as a certificate identity (certificate group, site or stream); neither ask nor allowed_patterns can authorize an IP.
     - **Authorization endpoint**: enable `ask` and validate strictly. LiteGate no longer falls back to accepting a non-JSON 200 OK, which closes that gap.
 2.  **Lifecycle**
     - **Caching**: authorization results are cached in memory for a short window (10 minutes by default), after which `ask` is consulted again.

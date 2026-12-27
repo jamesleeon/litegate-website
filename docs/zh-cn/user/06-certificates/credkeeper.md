@@ -70,7 +70,7 @@ LiteGate 内置机密解析器（`internal/secret`）在接收到标有 `"encryp
 
 ## 三、Web 控制台支持的 DNS 服务商字段
 
-CredKeeper Web 控制台可以录入以下 4 家服务商的凭据。其中阿里云、腾讯云、Cloudflare 是 LiteGate 默认内置的 DNS Provider；华为云需要先用 `litegate build --dns` 编入对应插件，见 [DNS Provider](dns-providers.md)。
+CredKeeper Web 控制台可以录入以下 4 家服务商的凭据。其中阿里云、腾讯云、Cloudflare 是 LiteGate 默认内置的 DNS Provider；华为云需要先用 `litegate build --dns huaweicloud` 编入对应插件，见 [DNS Provider](dns-providers.md)。
 
 | 提供商名称 | 类型标识 (`type`) | 必填字段 | 可选字段 | 权限建议 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -173,12 +173,13 @@ auto_cert:
 
     # 3. 华为云泛域名证书配置（需先编入华为云 DNS 插件）
     - name: huawei
-      type: huawei
+      type: huaweicloud
       domains:
         - "*.huawei.mycompany.com"
       config:
         access_key_id: "secret+http://127.0.0.1:8088/v1/secret/huawei#access_key_id"
         secret_access_key: "secret+http://127.0.0.1:8088/v1/secret/huawei#secret_access_key"
+        region_id: "cn-north-1"
 
     # 4. Cloudflare 泛域名证书配置
     - name: cloudflare

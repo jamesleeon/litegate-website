@@ -169,10 +169,15 @@ entrypoints:
 使用可选模式。
 
 Unix socket 默认创建为 `0660`，缺失的父目录以 `0750` 创建。`unix.mode`
-可覆盖文件权限，`unix.group` 可指定 Unix 用户组（Windows 不支持 group）。路径
+可覆盖文件权限，`unix.group` 会应用到 socket 以及 LiteGate 本次创建的所有父目录。
+指定 group 时，新目录会设置为 `0750`，不受较严格的 umask 影响；已有目录的属组
+和权限保持不变，需要确保该组对已有父目录具有穿越权限。Windows 不支持 group。路径
 必须为绝对路径且不超过 107 字节。真正的访问边界由 socket 文件和父目录权限
-决定；LiteGate 不会修改进程全局 umask，只会在监听成功后立即设置最终权限。
+决定；LiteGate 不会修改进程全局 umask，会分别设置新目录和 socket 的最终权限。
 它只会清理同路径的旧 socket，绝不会覆盖普通文件或仍在监听的 socket。
+
+支持 Unix socket 的 Windows 系统可使用 `unix:///C:/run/litegate/web.sock`
+这样的绝对盘符 URI，入口与 Unix 上游使用相同的路径转换规则。
 
 如果 nginx 以 HTTP 反代方式连接 Unix socket（HTTP 模块不能发送 PROXY 头），
 LiteGate 会把该连接识别为本机 Unix 入口，采信 nginx 设置的

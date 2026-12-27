@@ -1,6 +1,6 @@
 # 常见错误与报错对照
 
-下面每个例子都是**错误写法**，后面是 LiteGate 加载时给出的报错（原文片段），以及正确写法。
+下面整理常见错误与容易误解的有效写法，说明 LiteGate 的校验结果和实际行为。
 遇到报错时可以直接在本页搜索报错里的英文关键词。
 
 运行 `litegate -t -config config.yaml` 可以在不重启的情况下检查全部站点文件。
@@ -106,7 +106,7 @@ site: www.example.com
 
 ## 8. 有子路由时把 cors 写在站点级
 
-<!-- expect-error: with child routes, put root processing in an explicit / route -->
+<!-- case: site-governance-defaults -->
 ```yaml
 site: api.example.com
 cors:
@@ -117,8 +117,8 @@ cors:
   proxy: localhost:8081
 ```
 
-有子路由时，站点级的 cors / auth / 限流只会作用于兜底的根路由，不会下发到 `/users`、`/orders`。为了避免误以为全站生效，这种写法直接报错。
-只想给兜底路由加，就写进显式的 `/:` 路由；想给每个接口加，写到对应路由上，或者用 [snippets](03-governance.md#5-多个接口共用一套策略snippets) 复用：
+站点级的 cors / auth / 限流是所有路由的默认策略，所以上面的配置有效，也会作用于 `/users`、`/orders`。站点级动作则只作为兜底。
+只想给兜底路由加，就写进显式的 `/:` 路由；需要逐路由设置时，也可以用 [snippets](03-governance.md#5-多个接口共用一套策略snippets) 复用：
 
 <!-- case: cors-per-route -->
 ```yaml
@@ -153,7 +153,7 @@ snippets:
 
 ## 10. 片段和本地重复写了同一个策略
 
-<!-- expect-error: field conflicts with imported configuration -->
+<!-- case: local-policy-override -->
 ```yaml
 site: api.example.com
 snippets:
@@ -164,8 +164,7 @@ snippets:
   proxy: localhost:8080
 ```
 
-除了请求头 / 响应头，片段里的字段不能在本地再写一次（避免「以为改成了 5，其实是 100」）。
-需要不同的值就拆成两个片段，或者这条路由不导入它。
+本地策略覆盖导入的默认值。上面的 `/sms` 限流值为 5，其他只导入 `limited` 的路由仍使用 100。
 
 ---
 

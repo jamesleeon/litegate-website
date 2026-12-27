@@ -8,6 +8,7 @@
 | :--- | :--- | :--- |
 | 公网普通域名 | Let's Encrypt + HTTP-01 | 否 |
 | 公网普通域名（80 端口被封或无需开放 80） | Let's Encrypt + TLS-ALPN-01 | 否 |
+| 公网 IPv4 / IPv6 地址 | Let's Encrypt `shortlived` + HTTP-01 或 TLS-ALPN-01 | 否 |
 | 公网通配符域名 | Let's Encrypt + DNS-01 | 否 |
 | 内网穿透/混合云多租户 | Connect 委托签发（DNS-01 代办 + 私钥本地闭环） | 否 |
 | 需要备用公网 CA | ZeroSSL 或 Google Public CA | 否 |
@@ -46,6 +47,28 @@ auto_cert:
 CA 在验证时会直接向 443 端口发起 TLS 握手，LiteGate 内部会自动协商 `acme-tls/1` 协议完成挑战，签发正式证书。
 > 提示：TLS-ALPN 不支持申请通配符证书（`*.example.com`），若需通配符证书请配置下方的 DNS-01。
 
+## 2.2 IP 地址证书与 profile
+
+内置的 native ACME 引擎支持 IP 证书。具体 IP 的 HTTPS 站点、启用自动证书并列出 IP 的 Stream，或 `auto_cert.domains` 显式证书组均可触发申请；DNS 通配授权不覆盖 IP。默认或命名公网 CA 的站点/Stream 自动收集仅纳入公网 IP，内部 IP 需要显式自定义 `acme_url` 或支持它的 issuer。显式证书组保留用户的签发意图，仍须满足 CA 策略。选择 HTTP-01 或 TLS-ALPN-01，确保 CA 能到达相应的 80 或 443 端口。IP 不能使用 DNS-01。以下示例采用 `auto_cert.domains`：
+
+```yaml
+auto_cert:
+  enabled: true
+  ca_provider: letsencrypt
+  acme_engine: native
+  domains: ["203.0.113.10", "2001:db8::10"]
+  default_challenge: tls-alpn
+  check_interval: 1  # 单位为小时
+```
+
+以上为保留示例地址，必须替换为实际公网地址；IPv6 使用裸地址，不带 `[]`、端口或 `%` zone。私网 IP 应使用明确支持 IP 签发的私有 ACME CA。
+
+若已启用 `tls.local_ca` 且名称/IP 命中允许范围，没有显式 ACME 组的站点/Stream 优先使用 Local CA。`auto_cert.domains` 或已启用的受管 DNS 组明确表示 ACME 意图，仍按组申请。Local CA 关闭不会阻止公网 IP 自动申请。从旧版本（lego 引擎）升级的步骤和生产验收见 [升级到 native ACME 引擎](native-acme-migration.md)。
+
+**提供 HTTPS 服务时的地址边界**：IP 客户端通常不发送 SNI。LiteGate 此时按连接的本地目的 IP 选择证书和站点 TLS 策略，因此终止 TLS 的监听地址需要与证书中的 IP 对应。如果 NAT 或负载均衡器把公网目的 IP 改成另一个私网 IP，LiteGate 当前不能从该私网地址自动推断原公网 IP。应让终止 TLS 的连接保留对应目的地址，或由前置代理终止 TLS；公网证书签发成功不代表任意 NAT 拓扑都能直接使用该证书。
+
+`auto_cert.acme_profile` 可显式选择 CA directory 公布的 profile，两种引擎均支持。未设置时，只有 Let's Encrypt 正式/staging 的 IP 订单自动选择 `shortlived`；普通域名和其他 CA 使用各自默认行为。[Let's Encrypt profiles](https://letsencrypt.org/docs/profiles/) 当前列出 `shortlived` 的有效期为 160 小时。续期窗口最多为证书有效期的三分之一；建议把默认 24 小时的 `check_interval` 调整为 `1`，每小时检查续期。
+
 ## 3. DNS-01 与通配符证书
 
 通配符证书不能使用 HTTP-01，必须配置 DNS Provider：
@@ -68,6 +91,8 @@ auto_cert:
 `domains` 决定哪些域名使用该 DNS Provider。同一张 SAN 证书中的所有域名必须命中同一个挑战 Provider。
 
 默认发行版内置 `aliyun`、`tencent`、`cloudflare` 三家 DNS Provider；其他服务商需要用 `litegate build --dns` 编入插件，见 [DNS Provider](dns-providers.md)。AccessKey 等凭据不要明文写进配置，使用 `env://`、`file://` 或 [密文配置](sealed-secrets.md)。
+
+Provider 的 `config.timeout` 可覆盖较长 TXT 缓存；原生引擎会相应扩展整单预算，并计入固定传播等待及 2 分钟余量。`propagation_wait: "0s"` 与 `skip_propagation_check: "true"` 一起设置时，两种引擎都会立即跳过传播检查；没有配置等待时，单独设置 skip 不生效。完整等待语义见 [全局配置](../03-configuration/global-config.md)。
 
 ## 4. ZeroSSL 与 Google Public CA
 
@@ -99,7 +124,7 @@ auto_cert:
     Authorization: "Bearer private-acme-token"
 ```
 
-`acme_ca_cert` 可以是 PEM 文件路径，也可以直接填写 PEM 内容。LiteGate 会在系统信任库基础上追加该根证书，不会关闭 TLS 校验。`acme_headers` 只允许在 `custom` 模式使用，敏感值应通过受保护的配置或密钥管理系统注入。
+`acme_ca_cert` 可以是 PEM 文件路径，也可以直接填写 PEM bundle。LiteGate 在基于系统根的进程信任池中追加这些根，用于 ACME 服务 HTTPS 连接及签出证书链的验证；不会关闭校验或修改系统信任库。如果服务 TLS 根和签发 CA 根不同，需将两者放入同一个 bundle。`acme_headers` 只允许在 `custom` 模式使用，敏感值应通过受保护的配置或密钥管理系统注入。私有 CA 不会自动选择 `shortlived`，需要时显式设置它公布的 `acme_profile`。
 
 ## 6. 使用 LiteMesh 私有 CA 签发站点证书
 

@@ -144,9 +144,17 @@ entrypoints:
 The processing order is PROXY protocol → SNI inspection → TLS → HTTP. PROXY v1
 and v2 are supported; v2 is recommended. Unix sockets default to mode `0660`,
 and missing parent directories to `0750`. `unix.mode` overrides the final mode;
-`unix.group` selects a Unix group and is unsupported on Windows. Paths must be
+`unix.group` selects a Unix group for the socket and every missing parent
+directory LiteGate creates. New directories receive mode `0750` even with a
+restrictive umask; existing directory ownership and permissions are preserved.
+Ensure existing parent directories allow that group to traverse the path.
+The group option is unsupported on Windows. Paths must be
 absolute and at most 107 bytes. Filesystem permissions form the trust boundary.
 LiteGate removes stale sockets but never replaces a regular file or active socket.
+
+On Windows systems with Unix socket support, use an absolute drive-letter URI
+such as `unix:///C:/run/litegate/web.sock`; the listener uses the same path
+conversion as Unix upstreams.
 
 For nginx HTTP proxying, where the HTTP module cannot emit a PROXY header,
 LiteGate recognizes the direct Unix connection and trusts nginx's

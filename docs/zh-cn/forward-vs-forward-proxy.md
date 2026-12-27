@@ -139,7 +139,7 @@ ingress_plugins:
 #### 客户端使用：
 内网机器完全不需要安装 LiteGate，直接使用标准环境变量：
 ```bash
-export https_proxy="https://crawler_ops:YourPassword@proxy.example.com:443"
+export https_proxy="https://YOUR_PROXY_USER:YOUR_PROXY_PASSWORD@proxy.example.com:443"
 
 # curl 或 Python 爬虫直接畅通无阻访问公网
 curl https://api.github.com/zen
@@ -192,4 +192,4 @@ curl https://api.github.com/zen
 
 - [Stream 配置参考](user/03-configuration/stream-config.md)
 - [Ingress 入口插件](ingress-plugin-guide.md)
-- [forward_proxy 示例](../../examples/plugins/ingress/forwardproxy/README.md)
+- forward_proxy 示例 (`examples/plugins/ingress/forwardproxy/README.md`)

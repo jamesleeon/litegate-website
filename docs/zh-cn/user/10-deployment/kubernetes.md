@@ -63,7 +63,7 @@ kubectl -n litegate-system get pods
 kubectl -n litegate-system logs deploy/litegate | grep -i -E "error|forbidden"
 ```
 
-只有当已启用的 Kubernetes 资源全部完成首次同步、路由也已发布后，`/readyz` 才返回 200。Pod 长时间未就绪，通常是 RBAC 不足或缺 CRD。应修复权限，或显式关闭不用的 watch（如 `disable_tcp_route_watch: true`），不要靠延长探针来掩盖。
+首次发现同步最多等待 60 秒；全部同步后正常发布，超时则先发布可用快照和本地静态配置。尚未完整同步的 Kubernetes 缓存会被排除，恢复后再生成对应路由。因此 `/readyz` 返回 200 不代表所有发现源都已恢复，应同时检查 Dashboard 来源状态和 RBAC/CRD 日志。配置或监听器发布失败、Litemesh mTLS 证书或策略未就绪仍会返回 503。请修复权限或显式关闭不用的 watch（如 `disable_tcp_route_watch: true`）。
 
 ### 2.4 在集群外运行（kubeconfig）
 
@@ -270,7 +270,8 @@ Helm 显示就绪，不代表每个副本都拿到了新文件。发布后还应
 
 | 现象 | 排查 |
 |---|---|
-| Pod 一直未就绪 | 看日志里的 403/404：补 RBAC，或关闭用不到的 watch |
+| Kubernetes 路由一直未生成 | 看日志里的 403/404：补 RBAC，或关闭用不到的 watch；超时放行就绪不会放行未同步的 Kubernetes 缓存 |
+| Pod 仍未就绪 | 检查配置和监听器发布错误，以及 Litemesh mTLS 证书、策略是否就绪 |
 | Ingress 不生效 | `ingressClassName` 是否和 `controller.ingressClass` 一致；同集群是否装了多套 |
 | HTTPRoute `Accepted=False` | parentRefs、Gateway 的 `allowedRoutes`、listener 的 hostname 是否匹配 |
 | `ResolvedRefs=False` | 后端 Service/端口是否存在；跨 namespace 引用是否缺 ReferenceGrant |

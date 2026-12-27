@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiteGate × NATS 消息总线 —— 设计与用途</title>
+<style>
+:root{
+  --bg:#f7f8fa; --panel:#ffffff; --ink:#1d2330; --muted:#5d6676; --line:#e2e6ec;
+  --accent:#2f6fde; --accent-soft:#e8f0fd;
+  --gw:#2f6fde; --gw-soft:#e8f0fd;
+  --mq:#1e9a6b; --mq-soft:#e3f5ee;
+  --cs:#c2701c; --cs-soft:#fbf0e3;
+  --biz:#8a4fd1; --biz-soft:#f2eafc;
+  --warn:#b4471f; --warn-soft:#fcece5;
+  --code:#f1f3f6;
+  --shadow:0 1px 2px rgba(20,30,50,.05),0 4px 16px rgba(20,30,50,.05);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#12151b; --panel:#1a1f27; --ink:#e6e9ef; --muted:#9aa3b2; --line:#2b323d;
+    --accent:#6b9cf5; --accent-soft:#1f2b40;
+    --gw:#6b9cf5; --gw-soft:#1f2b40;
+    --mq:#45c495; --mq-soft:#173229;
+    --cs:#e3a05a; --cs-soft:#352819;
+    --biz:#b48af0; --biz-soft:#2a2238;
+    --warn:#ef8a62; --warn-soft:#3a231b;
+    --code:#222833;
+    --shadow:none;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+a{color:var(--accent);text-decoration:none}
+code,pre{font-family:"JetBrains Mono",Consolas,"Courier New",monospace;font-size:13px}
+code{background:var(--code);padding:1px 6px;border-radius:4px}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow:auto;line-height:1.55;margin:10px 0}
+pre code{background:none;padding:0}
+.layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:40px;max-width:1240px;margin:0 auto;padding:0 28px}
+nav.toc{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;padding:36px 0;font-size:13.5px}
+nav.toc .brand{font-weight:700;font-size:15px;margin-bottom:18px}
+nav.toc a{display:block;color:var(--muted);padding:5px 10px;border-left:2px solid transparent}
+nav.toc a:hover,nav.toc a.on{color:var(--ink);border-left-color:var(--accent)}
+main{padding:36px 0 80px}
+header.hero{padding:28px 0 18px}
+.eyebrow{color:var(--accent);font-weight:600;font-size:13px;letter-spacing:.06em}
+h1{font-size:32px;line-height:1.3;margin:8px 0 12px}
+.lead{font-size:17px;color:var(--muted);max-width:760px;margin:0}
+.oneliner{margin:22px 0 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px}
+.chip{padding:6px 12px;border-radius:999px;font-weight:600}
+.chip.gw{background:var(--gw-soft);color:var(--gw)} .chip.mq{background:var(--mq-soft);color:var(--mq)}
+.chip.cs{background:var(--cs-soft);color:var(--cs)} .chip.biz{background:var(--biz-soft);color:var(--biz)}
+.arrow{color:var(--muted)}
+section{margin-top:56px;scroll-margin-top:20px}
+h2{font-size:23px;margin:0 0 6px}
+h2 + .sub{color:var(--muted);margin:0 0 20px}
+h3{font-size:17px;margin:22px 0 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px;box-shadow:var(--shadow)}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))} .g3{grid-template-columns:repeat(3,minmax(0,1fr))} .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:980px){.layout{grid-template-columns:1fr}nav.toc{display:none}.g3,.g4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.g2,.g3,.g4{grid-template-columns:1fr}}
+.pain h4,.use h4{margin:0 0 6px;font-size:15px}
+.pain p,.use p{margin:0;color:var(--muted);font-size:14px}
+.pain .fix{margin-top:10px;font-size:13.5px;color:var(--mq);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px}
+tr:last-child td{border-bottom:none}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:4px;white-space:nowrap}
+.tag.gw{background:var(--gw-soft);color:var(--gw)} .tag.mq{background:var(--mq-soft);color:var(--mq)}
+.tag.cs{background:var(--cs-soft);color:var(--cs)} .tag.biz{background:var(--biz-soft);color:var(--biz)}
+.tag.warn{background:var(--warn-soft);color:var(--warn)}
+.note{border-left:3px solid var(--warn);background:var(--warn-soft);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0;font-size:14px}
+.note.ok{border-color:var(--mq);background:var(--mq-soft)}
+.diagram{padding:10px 6px}
+.diagram svg{width:100%;height:auto;display:block}
+.diagram text{font-family:inherit}
+/* tabs */
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tabs button{border:1px solid var(--line);background:var(--panel);color:var(--muted);padding:7px 14px;border-radius:8px;cursor:pointer;font:inherit;font-size:14px}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.pane{display:none} .pane.on{display:block}
+.flow{display:flex;flex-direction:column;gap:0;margin:14px 0}
+.step{display:grid;grid-template-columns:110px 1fr;gap:14px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.step:last-child{border-bottom:none}
+.step .who{font-weight:600;font-size:13px}
+.step .what{font-size:14px}
+.step .what small{color:var(--muted);display:block}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px;margin-top:12px}
+.kv b{color:var(--muted);font-weight:600}
+/* wizard */
+.wiz .q{font-weight:600;margin-bottom:10px}
+.wiz .opts{display:flex;gap:10px;flex-wrap:wrap}
+.wiz .opts button{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:9px 16px;border-radius:8px;cursor:pointer;font:inherit;font-size:14px}
+.wiz .opts button:hover{border-color:var(--accent)}
+.wiz .result{margin-top:14px}
+.wiz .crumbs{font-size:13px;color:var(--muted);margin-bottom:10px}
+.wiz .reset{margin-top:12px;background:none;border:none;color:var(--accent);cursor:pointer;font:inherit;padding:0}
+.layers{display:flex;flex-direction:column;gap:8px}
+.layer{display:grid;grid-template-columns:170px 1fr;gap:14px;align-items:start;padding:12px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel)}
+.layer .nm{font-weight:600;font-size:14px}
+.layer .nm code{font-size:12px}
+.layer .ds{font-size:14px;color:var(--muted)}
+.layer.core{border-color:var(--cs)}
+.layer.app{border-color:var(--biz)}
+.phase{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;counter-reset:ph}
+@media (max-width:820px){.phase{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.phase .card{position:relative;padding-top:34px}
+.phase .card::before{counter-increment:ph;content:counter(ph);position:absolute;top:12px;left:22px;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.phase h4{margin:0 0 4px;font-size:14.5px}
+.phase p{margin:0;font-size:13.5px;color:var(--muted)}
+footer{margin-top:64px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:18px}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" id="toc">
+  <div class="brand">LiteGate × NATS</div>
+  <a href="#why">为什么要这个模块</a>
+  <a href="#overview">系统全景</a>
+  <a href="#use">能用来做什么</a>
+  <a href="#wizard">选哪种模式</a>
+  <a href="#flows">三条核心链路</a>
+  <a href="#gateway">网关插件设计</a>
+  <a href="#consumer">消费者框架设计</a>
+  <a href="#delphi">Delphi 遗留系统桥接</a>
+  <a href="#evolve">演进与灰度</a>
+  <a href="#example">端到端示例</a>
+  <a href="#boundary">责任边界</a>
+  <a href="#pitfalls">常见坑</a>
+</nav>
+
+<main>
+<header class="hero">
+  <div class="eyebrow">架构说明 · internal/plugins/nats + ecp.natsconsume.template.v1</div>
+  <h1>让任何人用 HTTP 发消息，<br>让业务只关心「收到消息后做什么」</h1>
+  <p class="lead">LiteGate 的 nats 插件把外部的 HTTP(S) 请求安全地转换成 NATS 消息；NATS / JetStream 负责解耦与可靠存储；natsconsume 消费者框架把消息交给业务 Handler，并替你处理连接、并发、背压、重试和确认。</p>
+  <div class="oneliner">
+    <span class="chip biz">发布方：只会 HTTP</span><span class="arrow">→</span>
+    <span class="chip gw">LiteGate：安全 + 协议转换</span><span class="arrow">→</span>
+    <span class="chip mq">NATS：解耦 + 持久化</span><span class="arrow">→</span>
+    <span class="chip cs">natsconsume：可靠交付</span><span class="arrow">→</span>
+    <span class="chip biz">Handler：只写业务</span>
+  </div>
+</header>
+
+<!-- ============ WHY ============ -->
+<section id="why">
+  <h2>为什么要这个模块</h2>
+  <p class="sub">如果让第三方直接连消息中间件，会遇到这四个问题。</p>
+  <div class="grid g2">
+    <div class="card pain">
+      <h4>接入门槛高，凭据外泄</h4>
+      <p>第三方要引入 NATS/MQ 客户端库、拿到 MQ 账号密码，凭据散落到组织外。</p>
+      <div class="fix">✓ 对方只需要发 HTTP，MQ 凭据只留在网关</div>
+    </div>
+    <div class="card pain">
+      <h4>MQ 端口暴露</h4>
+      <p>4222 端口开放给外部网段，无法复用网关已有的 TLS、鉴权、限流、审计。</p>
+      <div class="fix">✓ NATS 只在内网，入口统一走 LiteGate</div>
+    </div>
+    <div class="card pain">
+      <h4>Subject 随便写</h4>
+      <p>发布方能直接写任意 subject，一次配置错误或恶意调用就能写进别人的命名空间。</p>
+      <div class="fix">✓ 网关对 subject 做前缀 / 白名单 / 模板收口</div>
+    </div>
+    <div class="card pain">
+      <h4>老业务扛不住 HTTP</h4>
+      <p>Delphi 的 Indy/ICS 每连接一线程模型，高并发下撑不住；网络代码和业务代码缠在一起。</p>
+      <div class="fix">✓ Delphi 退出网络层，只通过本机管道处理业务</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ OVERVIEW ============ -->
+<section id="overview">
+  <h2>系统全景</h2>
+  <p class="sub">四个角色，各守一层。蓝色是网关，绿色是消息中枢，橙色是消费框架，紫色是业务。</p>
+  <div class="card diagram">
+  <svg viewBox="0 0 920 560" role="img" aria-label="系统全景图">
+    <defs>
+      <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="var(--muted)"/></marker>
+    </defs>
+    <!-- publishers -->
+    <rect x="20" y="20" width="880" height="64" rx="10" fill="var(--biz-soft)" stroke="var(--biz)"/>
+    <text x="40" y="46" font-size="14" font-weight="700" fill="var(--biz)">发布方 / 调用方</text>
+    <text x="40" y="68" font-size="13" fill="var(--ink)">第三方系统（curl / 任意语言）· 内部 Go 服务（pkg/natspub SDK）· 浏览器</text>
+    <line x1="330" y1="84" x2="330" y2="118" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ah)"/>
+    <text x="340" y="106" font-size="12" fill="var(--muted)">HTTP(S) 请求</text>
+    <line x1="600" y1="118" x2="600" y2="86" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ah)"/>
+    <text x="610" y="106" font-size="12" fill="var(--muted)">HTTP 响应 / SSE 推送</text>
+
+    <!-- gateway -->
+    <rect x="20" y="120" width="880" height="140" rx="10" fill="var(--gw-soft)" stroke="var(--gw)"/>
+    <text x="40" y="146" font-size="14" font-weight="700" fill="var(--gw)">LiteGate</text>
+    <text x="130" y="146" font-size="13" fill="var(--muted)">TLS · 鉴权（JWT / API Key / IDS）· 限流 · 路由匹配</text>
+    <rect x="40" y="160" width="840" height="86" rx="8" fill="var(--panel)" stroke="var(--gw)" stroke-dasharray="4 3"/>
+    <text x="56" y="184" font-size="13" font-weight="700" fill="var(--ink)">nats Action 插件</text>
+    <text x="56" y="206" font-size="12.5" fill="var(--ink)">Subject 解析与收口 · Header 封装 · max_in_flight 背压 · 幂等 MsgId · 连接热更新 · Prometheus 指标</text>
+    <text x="56" y="230" font-size="12.5" fill="var(--muted)">HTTP→NATS：request · publish · jetstream_publish · cancel_schedule　　NATS→HTTP：subscribe · jetstream_subscribe / ack</text>
+
+    <line x1="330" y1="260" x2="330" y2="294" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ah)"/>
+    <line x1="600" y1="294" x2="600" y2="262" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ah)"/>
+    <text x="340" y="282" font-size="12" fill="var(--muted)">NATS 协议 :4222（TLS / creds）</text>
+
+    <!-- nats -->
+    <rect x="20" y="296" width="880" height="76" rx="10" fill="var(--mq-soft)" stroke="var(--mq)"/>
+    <text x="40" y="322" font-size="14" font-weight="700" fill="var(--mq)">NATS Server / 集群（外部部署）</text>
+    <text x="40" y="346" font-size="12.5" fill="var(--ink)">Core NATS：request-reply、瞬时 pub/sub、Queue Group 负载分担</text>
+    <text x="40" y="364" font-size="12.5" fill="var(--ink)">JetStream：Stream 持久化 · 去重窗口 · Durable Consumer · ADR-51 定时投递</text>
+
+    <line x1="330" y1="372" x2="330" y2="406" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ah)"/>
+    <text x="340" y="394" font-size="12" fill="var(--muted)">推送（request）/ 拉取 Fetch（jetstream）</text>
+
+    <!-- consumer -->
+    <rect x="20" y="408" width="880" height="132" rx="10" fill="var(--cs-soft)" stroke="var(--cs)"/>
+    <text x="40" y="434" font-size="14" font-weight="700" fill="var(--cs)">natsconsume × N 实例</text>
+    <text x="210" y="434" font-size="12.5" fill="var(--muted)">订阅 · 重连 · 并发 · 容量背压 · 分片保序 · InProgress 续约 · Ack/Nak/Term</text>
+    <g font-size="12.5">
+      <rect x="40" y="452" width="150" height="70" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+      <text x="54" y="476" font-weight="700" fill="var(--ink)">hello / echo</text><text x="54" y="498" fill="var(--muted)">链路验证</text><text x="54" y="514" fill="var(--muted)">长期对照组</text>
+      <rect x="204" y="452" width="150" height="70" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+      <text x="218" y="476" font-weight="700" fill="var(--ink)">print / null</text><text x="218" y="498" fill="var(--muted)">打印确认</text><text x="218" y="514" fill="var(--muted)">排空积压</text>
+      <rect x="368" y="452" width="150" height="70" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+      <text x="382" y="476" font-weight="700" fill="var(--ink)">url_forward</text><text x="382" y="498" fill="var(--muted)">转发到</text><text x="382" y="514" fill="var(--muted)">HTTP 回调</text>
+      <rect x="532" y="452" width="170" height="70" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+      <text x="546" y="476" font-weight="700" fill="var(--ink)">delphi_ipc / ipc_submit</text><text x="546" y="498" fill="var(--muted)">经本机管道</text><text x="546" y="514" fill="var(--muted)">桥接 Delphi 进程</text>
+      <rect x="716" y="452" width="164" height="70" rx="8" fill="var(--biz-soft)" stroke="var(--biz)"/>
+      <text x="730" y="476" font-weight="700" fill="var(--biz)">你的 Go Handler</text><text x="730" y="498" fill="var(--muted)">实现一个接口</text><text x="730" y="514" fill="var(--muted)">改 classname 即上线</text>
+    </g>
+  </svg>
+  </div>
+  <div class="grid g4" style="margin-top:16px">
+    <div class="card"><span class="tag gw">LiteGate 插件</span><p style="margin:8px 0 0;font-size:14px">把 HTTP 安全地变成 NATS 消息，给出可验证的接收结果。<br><small style="color:var(--muted)">不跑业务、不内嵌 NATS、不重试同步请求</small></p></div>
+    <div class="card"><span class="tag mq">NATS / JetStream</span><p style="margin:8px 0 0;font-size:14px">解耦、负载分担、持久化、去重窗口、定时投递。<br><small style="color:var(--muted)">不懂 HTTP，也不懂业务</small></p></div>
+    <div class="card"><span class="tag cs">natsconsume</span><p style="margin:8px 0 0;font-size:14px">把消息可靠交给 Handler，并按结果回复或确认。<br><small style="color:var(--muted)">不替业务做幂等</small></p></div>
+    <div class="card"><span class="tag biz">业务 Handler</span><p style="margin:8px 0 0;font-size:14px">只写「收到一条消息后做什么」。<br><small style="color:var(--muted)">不碰连接、并发、重试、确认</small></p></div>
+  </div>
+</section>
+
+<!-- ============ USE CASES ============ -->
+<section id="use">
+  <h2>能用来做什么</h2>
+  <p class="sub">下面是这套组合最典型的八种用法，每种都标注了对应的网关模式和消费者 Handler。</p>
+  <div class="grid g2">
+    <div class="card use">
+      <h4>① 第三方可靠投递消息</h4>
+      <p>外部系统 <code>POST /mq/publish?topic=order_created</code>，网关落到 <code>legacy.order_created</code>，拿到 PubAck 才回 202。带 <code>Idempotency-Key</code> 重复提交只入队一次。</p>
+      <div style="margin-top:10px"><span class="tag gw">jetstream_publish</span> <span class="tag cs">EventHandler</span></div>
+    </div>
+    <div class="card use">
+      <h4>② 替换旧的 HTTP→MQ 生产者服务</h4>
+      <p>旧 mqserver 的请求体同时带路由键和业务体，用 <code>subject_from: body.topic</code> + <code>payload_from: body.data</code> 直接兼容，调用方不用改。</p>
+      <div style="margin-top:10px"><span class="tag gw">jetstream_publish</span> <span class="tag cs">print → 业务 Handler</span></div>
+    </div>
+    <div class="card use">
+      <h4>③ 同步查询 / 校验接口</h4>
+      <p>HTTP 接口的实现放在消费者里，网关等消费者回复后原样返回状态码和 Body。多实例自动负载分担，扩容只需多起进程。</p>
+      <div style="margin-top:10px"><span class="tag gw">request</span> <span class="tag cs">RequestHandler</span></div>
+    </div>
+    <div class="card use">
+      <h4>④ 把 Delphi 老接口搬到网关后面</h4>
+      <p>Delphi 不再监听 HTTP，只从本机管道读一帧、处理、写回。并发靠进程数，卡死可强杀，事务自动回滚。</p>
+      <div style="margin-top:10px"><span class="tag gw">request / jetstream_publish</span> <span class="tag cs">delphi_ipc · ipc_submit</span></div>
+    </div>
+    <div class="card use">
+      <h4>⑤ 定时 / 延迟任务</h4>
+      <p>例如店铺授权 token 到期前 10 分钟刷新：预约到点投递，同一 key 再发即改期，解除授权时幂等取消。消费者无感知。</p>
+      <div style="margin-top:10px"><span class="tag gw">jetstream_publish + schedule</span> <span class="tag gw">jetstream_cancel_schedule</span></div>
+    </div>
+    <div class="card use">
+      <h4>⑥ 消息扇出到 Webhook</h4>
+      <p>同一个 <code>url_forward</code> Handler，每条订阅配置不同的目标 URL，一条消息转发给多个下游 HTTP 服务。</p>
+      <div style="margin-top:10px"><span class="tag gw">jetstream_publish</span> <span class="tag cs">url_forward</span></div>
+    </div>
+    <div class="card use">
+      <h4>⑦ 浏览器实时通知 / 任务进度</h4>
+      <p>后台发布到 subject，浏览器通过 SSE 实时收到。在线推送用 <code>subscribe</code>；需要离线补推和确认的配置变更通知用 <code>jetstream_subscribe</code>。</p>
+      <div style="margin-top:10px"><span class="tag gw">subscribe</span> <span class="tag gw">jetstream_subscribe + ack</span></div>
+    </div>
+    <div class="card use">
+      <h4>⑧ 多租户消息隔离</h4>
+      <p><code>subject_template: tenant.{auth.tenant}.orders</code>，租户取自网关鉴权结果，调用方无法伪造，只能写进自己的命名空间。</p>
+      <div style="margin-top:10px"><span class="tag gw">subject_template</span> <span class="tag cs">按 subject 分订阅</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ WIZARD ============ -->
+<section id="wizard">
+  <h2>选哪种模式</h2>
+  <p class="sub">回答两三个问题，得到推荐的网关 mode 和消费者配置。</p>
+  <div class="card wiz" id="wiz"></div>
+</section>
+
+<!-- ============ FLOWS ============ -->
+<section id="flows">
+  <h2>三条核心链路</h2>
+  <p class="sub">网关路由的 <code>mode</code> 决定走哪条链路，消费者订阅的 <code>mode</code> 必须与之配对。</p>
+  <div class="card">
+    <div class="tabs" data-group="flow">
+      <button class="on" data-pane="f-req">同步调用 request</button>
+      <button data-pane="f-js">可靠异步 jetstream_publish</button>
+      <button data-pane="f-sch">定时投递 schedule</button>
+      <button data-pane="f-pub">即发即弃 publish</button>
+    </div>
+
+    <div class="pane on" id="f-req">
+      <div class="flow">
+        <div class="step"><div class="who" style="color:var(--biz)">调用方</div><div class="what">POST /api/orders/query</div></div>
+        <div class="step"><div class="who" style="color:var(--gw)">LiteGate</div><div class="what">鉴权、限流、路由 → 检查 <code>max_in_flight</code> → 生成 <code>LiteGate-Request-Id</code> → 封装 Header + 原始 Body<small>超出在途配额直接返回 503</small></div></div>
+        <div class="step"><div class="who" style="color:var(--gw)">LiteGate</div><div class="what"><code>RequestMsgWithContext(subject, timeout)</code><small>客户端断开会立刻取消等待</small></div></div>
+        <div class="step"><div class="who" style="color:var(--mq)">NATS</div><div class="what">在 Queue Group 里随机挑一个消费者实例推送<small>没有任何消费者 → 503 no_responders</small></div></div>
+        <div class="step"><div class="who" style="color:var(--cs)">natsconsume</div><div class="what">容量满立即回 503；已过 Deadline 直接丢弃；否则调用 <code>HandleRequest()</code></div></div>
+        <div class="step"><div class="who" style="color:var(--gw)">LiteGate</div><div class="what">校验 <code>LiteGate-Http-Status</code>（200–599）和 Request-Id 一致性，再把状态码和 Body 回写给调用方</div></div>
+      </div>
+      <div class="kv"><b>投递语义</b><span>至多一次，网关不自动重试</span><b>调用方得到</b><span>消费者的真实业务响应</span><b>适用</b><span>查询、校验、短事务</span></div>
+      <div class="note">Core NATS 推送没有流控：消费者积压会被服务端当作慢消费者直接丢消息。所以框架在容量满时<b>立即回 503</b>，不让网关空等到超时。</div>
+    </div>
+
+    <div class="pane" id="f-js">
+      <div class="flow">
+        <div class="step"><div class="who" style="color:var(--biz)">第三方</div><div class="what">POST /mq/publish?topic=order_created<small>Header: Idempotency-Key: order-1001</small></div></div>
+        <div class="step"><div class="who" style="color:var(--gw)">LiteGate</div><div class="what">subject = <code>subject_prefix</code> + topic，经白名单与字符集校验<small>可选：<code>payload_from</code> 从 JSON 信封里取出业务体</small></div></div>
+        <div class="step"><div class="who" style="color:var(--gw)">LiteGate</div><div class="what">生成 <code>Nats-Msg-Id</code> = f(租户, 路由, 连接, Stream, Subject, 幂等键)，确认 Stream 存在（可 <code>create_if_absent</code> 兜底）</div></div>
+        <div class="step"><div class="who" style="color:var(--mq)">JetStream</div><div class="what">持久化，返回 PubAck（去重窗口内的重复返回原序号）</div></div>
+        <div class="step"><div class="who" style="color:var(--gw)">LiteGate</div><div class="what">回 <code>202 {request_id, stream, sequence, duplicate}</code></div></div>
+        <div class="step"><div class="who" style="color:var(--cs)">natsconsume</div><div class="what">按空闲容量 Fetch → 自动 InProgress 续约 → <code>HandleEvent()</code> 返回 Action<small>Ack 完成 · Nak 服务端延迟重投 · Term 终结毒消息 · 超过 max_deliver 自动 Term</small></div></div>
+      </div>
+      <div class="kv"><b>投递语义</b><span>发布侧窗口内去重；消费侧至少一次</span><b>调用方得到</b><span>202 = 已被 JetStream 接受（不是业务已执行）</span><b>适用</b><span>所有涉及写库的异步任务，第三方投递的主路径</span></div>
+      <div class="note ok">背压就是「不 Fetch」：忙的实例自然少拿，消息安全留在 Stream 里，实例之间天然工作窃取。</div>
+    </div>
+
+    <div class="pane" id="f-sch">
+      <div class="flow">
+        <div class="step"><div class="who" style="color:var(--biz)">业务方</div><div class="what">POST /api/token/schedule<small>X-Schedule-Key: shop-42 · X-Schedule-Delay: 110m</small></div></div>
+        <div class="step"><div class="who" style="color:var(--gw)">LiteGate</div><div class="what">写入 <code>sched.token.shop-42</code>，带 <code>Nats-Schedule: @at &lt;时间&gt;</code>，回 202 + fire_at</div></div>
+        <div class="step"><div class="who" style="color:var(--mq)">JetStream</div><div class="what">到点后服务端把消息投递到目标 subject <code>token.refresh</code></div></div>
+        <div class="step"><div class="who" style="color:var(--cs)">natsconsume</div><div class="what">按普通 JetStream 消息消费，<b>无需任何改动</b></div></div>
+      </div>
+      <div class="kv"><b>改期</b><span>同一 key 再发一次即覆盖</span><b>取消</b><span><code>jetstream_cancel_schedule</code>，幂等，不存在也返回 200</span><b>要求</b><span>NATS ≥ 2.12，Stream 开启 <code>allow_msg_schedules</code></span></div>
+      <div class="note">消费者的 filter 只能订目标 subject，不能覆盖 <code>sched.token.&gt;</code>，否则 WorkQueue 下 Ack 会把待触发的调度删掉。</div>
+    </div>
+
+    <div class="pane" id="f-pub">
+      <div class="flow">
+        <div class="step"><div class="who" style="color:var(--biz)">调用方</div><div class="what">POST /notify</div></div>
+        <div class="step"><div class="who" style="color:var(--gw)">LiteGate</div><div class="what">Core NATS Publish → Flush 确认已交给连接 → 回 202</div></div>
+        <div class="step"><div class="who" style="color:var(--mq)">NATS</div><div class="what">只投给当时在线的订阅者，不持久化</div></div>
+      </div>
+      <div class="kv"><b>投递语义</b><span>尽力而为，没有在线订阅者就丢</span><b>适用</b><span>允许丢失、会被后续消息覆盖的状态通知，SSE 广播源</span></div>
+      <div class="note">涉及数据库写入的异步任务<b>不要用 publish</b>，一律用 jetstream_publish。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ GATEWAY ============ -->
+<section id="gateway">
+  <h2>网关插件设计</h2>
+  <p class="sub">代码位于 <code>internal/plugins/nats/</code>，默认编进标准 LiteGate 二进制。</p>
+
+  <h3>Subject 收口：第三方写不进不属于它的地方</h3>
+  <div class="card"><table>
+    <tr><th>方式</th><th>配置示例</th><th>约束</th></tr>
+    <tr><td>静态</td><td><code>subject: svc.orders.query.v1</code></td><td>加载期校验</td></tr>
+    <tr><td>从请求取</td><td><code>subject_from: query.topic</code><br><small style="color:var(--muted)">也支持 header.X / body.x / path.N</small></td><td>必须配 <code>subject_prefix</code> 或 <code>subject_allowlist</code>；禁止通配符、<code>_INBOX.</code>、<code>$SYS.</code>、非法字符</td></tr>
+    <tr><td>模板</td><td><code>subject_template: tenant.{auth.tenant}.orders</code></td><td>每个占位符只填一个 token；<code>auth.*</code> 来自网关鉴权状态，调用方无法伪造</td></tr>
+  </table></div>
+  <div class="note">应用层白名单之外，NATS 账号本身也应只授予目标前缀（如 <code>legacy.&gt;</code>）的 publish 权限。两层防线，配置写错也绕不过去。</div>
+
+  <h3>线路契约：一份与语言无关的 Header 协议</h3>
+  <p style="color:var(--muted);font-size:14px;margin:0 0 10px">默认 <code>envelope_mode: nats_headers</code>：元数据放 NATS Header，Body 原样透传，没有 Base64 膨胀。</p>
+  <div class="card"><table>
+    <tr><th>Header</th><th>来源</th><th>用途</th></tr>
+    <tr><td><code>LiteGate-Request-Id</code></td><td>网关生成的 UUID，不可伪造</td><td>全链路追踪、幂等键</td></tr>
+    <tr><td><code>LiteGate-Client-Request-Id</code></td><td>客户端 X-Request-Id（≤64 字符且字符合法才透传）</td><td>关联追踪</td></tr>
+    <tr><td><code>LiteGate-Tenant-Id</code></td><td>仅网关鉴权通过后注入</td><td>多租户</td></tr>
+    <tr><td><code>LiteGate-Method / Path / Query</code></td><td>原 HTTP 请求</td><td>消费者路由和取参（Query 可能含敏感值，禁止入日志）</td></tr>
+    <tr><td><code>LiteGate-Deadline</code></td><td>同步 = 请求超时；异步 = 仅配置 <code>message_deadline</code> 时</td><td>业务有效期（Unix 毫秒）</td></tr>
+    <tr><td>白名单业务 Header</td><td><code>headers_whitelist</code></td><td>Authorization、Cookie 等永远不透传</td></tr>
+    <tr><td><code>LiteGate-Http-Status</code> <span class="tag cs">回复</span></td><td>消费者</td><td>决定 HTTP 状态码，必须 200–599</td></tr>
+  </table></div>
+
+  <h3>可靠性与运维</h3>
+  <div class="grid g3">
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">连接管理</h4><p style="margin:0;font-size:14px;color:var(--muted)">懒连接；按配置指纹热更新，先建后断；引用计数优雅 Drain。publish 模式每个逻辑连接最多 8 条独占发布连接。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">在途背压</h4><p style="margin:0;font-size:14px;color:var(--muted)"><code>max_in_flight</code> 按站点 + 路由 + 配置分组计数，超限立即 503，防止洪峰压垮下游。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">超时语义分离</h4><p style="margin:0;font-size:14px;color:var(--muted)"><code>publish_timeout</code> 只约束网关自己的发送，永远不会写成消息的 deadline，避免排队的可靠消息被误判过期。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">Stream 兜底与自愈</h4><p style="margin:0;font-size:14px;color:var(--muted)"><code>create_if_absent</code> 只建不改；发布时发现流被删会失效缓存并自愈一次。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">防串包</h4><p style="margin:0;font-size:14px;color:var(--muted)">回复若带 Request-Id 必须与请求一致，否则 502；响应完整校验后才提交 WriteHeader，不会写出半截响应。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">可诊断的错误</h4><p style="margin:0;font-size:14px;color:var(--muted)">同样是 503，指标 <code>result</code> 能区分 no_responders（没消费者）、unavailable（连不上 NATS）、rejected（消费者满）。</p></div>
+  </div>
+</section>
+
+<!-- ============ CONSUMER ============ -->
+<section id="consumer">
+  <h2>消费者框架设计</h2>
+  <p class="sub">独立项目 <code>ecp.natsconsume.template.v1</code>。核心思想：<b>框架才是消费者，业务只是一个 Handler。</b></p>
+
+  <div class="grid g2">
+    <div class="card">
+      <h4 style="margin:0 0 8px">两种接口，对应两种链路</h4>
+<pre><code>// 同步：mode "request"
+type RequestHandler interface {
+  HandleRequest(ctx, *natsproto.Request)
+    (*natsproto.Response, error)
+}
+
+// 异步：mode "jetstream"
+type EventHandler interface {
+  HandleEvent(ctx, *natsproto.Request)
+    (Action, error)   // Ack / Nak / Term / Manual
+}</code></pre>
+    </div>
+    <div class="card">
+      <h4 style="margin:0 0 8px">开发一个消费者只要三步</h4>
+<pre><code>// 1. 写 Handler（见左）
+// 2. 在自己文件里注册
+func init() {
+  consumer.Register("orders_query_go", &amp;OrderHandler{})
+}
+// 3. topic.json 挂上
+{ "subject": "legacy.orders.query.v1",
+  "classname": "orders_query_go",
+  "mode": "request", "concurrency": 8 }</code></pre>
+      <p style="margin:6px 0 0;font-size:13.5px;color:var(--muted)">换实现 = 改一行 classname。不换二进制、不动网关。</p>
+    </div>
+  </div>
+
+  <h3>模块分层</h3>
+  <div class="layers">
+    <div class="layer"><div class="nm">线路契约<br><code>pkg/natsproto</code></div><div class="ds">与网关 Header 一一对应的 Request / Response / BuildReply，是两边对齐的唯一来源。</div></div>
+    <div class="layer core"><div class="nm">框架内核<br><code>pkg/consumer</code></div><div class="ds">Manager 校验订阅；Consumer 跑 Push/Pull 循环、容量控制、分片、InProgress 续约、Ack 决策；Registry 维护 classname。</div></div>
+    <div class="layer"><div class="nm">启动引导<br><code>pkg/bootstrap · config</code></div><div class="ds">加载 natsconsume.json + nats.json + topic.json（支持注释），单实例进程锁，NATS 无限重连与 TLS，按需启用 JetStream，优雅停机。</div></div>
+    <div class="layer"><div class="nm">共享资源<br><code>pkg/resource</code></div><div class="ds">DB 池、Redis 等声明在使用它的代码旁边，懒加载、逆序关闭，Handler 工厂用 <code>resource.Get</code> 取用。</div></div>
+    <div class="layer"><div class="nm">基础设施<br><code>lockd · litemeshclient · metrics</code></div><div class="ds">跨实例分布式锁；以 client 身份注册到 LiteMesh 做资产与存活跟踪；/metrics 与 /healthz。</div></div>
+    <div class="layer app"><div class="nm">业务层<br><code>internal/*</code></div><div class="ds">hello、echo、print、null、private_events、url_forward、delphi_ipc、ipc_submit，以及你的 Handler。</div></div>
+  </div>
+
+  <h3>运行时保护</h3>
+  <div class="card"><table>
+    <tr><th>机制</th><th>解决什么问题</th></tr>
+    <tr><td>容量 = concurrency + queue_size，request 模式满即 503</td><td>Core NATS 推送没有流控，积压会被丢</td></tr>
+    <tr><td>Pull 模式按空闲容量 Fetch</td><td>异步背压，实例之间工作窃取</td></tr>
+    <tr><td>InProgress 按 AckWait/2 自动续约</td><td>长任务不被误判失联而在另一实例重复执行</td></tr>
+    <tr><td>Action 零值是 Unknown；err≠nil 时 Ack 被纠正为 Nak</td><td>防止 <code>return 0, err</code> 把失败消息误确认</td></tr>
+    <tr><td>max_deliver 超限 Term；nack_delay 服务端延迟重投</td><td>毒消息熔断，本地不维护定时器</td></tr>
+    <tr><td>sharding：fnv32a(key) % concurrency</td><td>同一 key 在实例内严格有序</td></tr>
+    <tr><td>enablelock：lockd 分布式锁 + 看门狗</td><td>同一 key 跨实例互斥</td></tr>
+    <tr><td>停机：Drain → 等在途 → 剩余 Nak 归还 → 逆序释放资源</td><td>滚动发布不丢消息</td></tr>
+  </table></div>
+</section>
+
+<!-- ============ DELPHI ============ -->
+<section id="delphi">
+  <h2>Delphi 遗留系统桥接</h2>
+  <p class="sub">目标是让 Delphi <b>彻底退出网络层</b>，只做它擅长的 FireDAC / DataSet 业务。</p>
+  <div class="card diagram">
+  <svg viewBox="0 0 900 150" role="img" aria-label="Delphi 桥接链路">
+    <defs><marker id="ah2" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="var(--muted)"/></marker></defs>
+    <g font-size="13">
+      <rect x="10" y="40" width="130" height="60" rx="8" fill="var(--mq-soft)" stroke="var(--mq)"/><text x="75" y="75" text-anchor="middle" font-weight="700" fill="var(--mq)">NATS</text>
+      <rect x="180" y="40" width="150" height="60" rx="8" fill="var(--cs-soft)" stroke="var(--cs)"/><text x="255" y="68" text-anchor="middle" font-weight="700" fill="var(--cs)">natsconsume</text><text x="255" y="88" text-anchor="middle" fill="var(--muted)" font-size="12">框架不知道 Delphi</text>
+      <rect x="370" y="40" width="170" height="60" rx="8" fill="var(--panel)" stroke="var(--cs)"/><text x="455" y="68" text-anchor="middle" font-weight="700" fill="var(--ink)">delphi_ipc / ipc_submit</text><text x="455" y="88" text-anchor="middle" fill="var(--muted)" font-size="12">唯一的粘合点</text>
+      <rect x="580" y="40" width="130" height="60" rx="8" fill="var(--panel)" stroke="var(--line)"/><text x="645" y="68" text-anchor="middle" font-weight="700" fill="var(--ink)">本机管道</text><text x="645" y="88" text-anchor="middle" fill="var(--muted)" font-size="12">LGF1 帧协议</text>
+      <rect x="750" y="22" width="140" height="34" rx="6" fill="var(--biz-soft)" stroke="var(--biz)"/><text x="820" y="44" text-anchor="middle" fill="var(--biz)">Delphi worker 0</text>
+      <rect x="750" y="62" width="140" height="34" rx="6" fill="var(--biz-soft)" stroke="var(--biz)"/><text x="820" y="84" text-anchor="middle" fill="var(--biz)">Delphi worker 1</text>
+      <rect x="750" y="102" width="140" height="34" rx="6" fill="var(--biz-soft)" stroke="var(--biz)"/><text x="820" y="124" text-anchor="middle" fill="var(--biz)">Delphi worker N</text>
+    </g>
+    <g stroke="var(--muted)" stroke-width="1.6" marker-end="url(#ah2)">
+      <line x1="140" y1="70" x2="176" y2="70"/><line x1="330" y1="70" x2="366" y2="70"/><line x1="540" y1="70" x2="576" y2="70"/>
+      <line x1="710" y1="60" x2="746" y2="40"/><line x1="710" y1="70" x2="746" y2="79"/><line x1="710" y1="80" x2="746" y2="118"/>
+    </g>
+  </svg>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card">
+      <h4 style="margin:0 0 8px">核心规则：一进程、一管道、一次一个请求</h4>
+      <table>
+        <tr><td>不需要请求关联表</td><td style="color:var(--muted)">管道严格 1:1 串行，写进去的请求读出来的必然是它的响应</td></tr>
+        <tr><td>崩溃检测零成本</td><td style="color:var(--muted)">进程死 = 管道 EOF，操作系统直接告知</td></tr>
+        <tr><td>卡死可安全强杀</td><td style="color:var(--muted)">只损失这一个请求，数据库连接断开后事务自动回滚</td></tr>
+        <tr><td>不必改造老代码</td><td style="color:var(--muted)">用进程数换并发，业务对象不需要线程安全</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4 style="margin:0 0 8px">两种部署形态，帧协议相同</h4>
+      <table>
+        <tr><th></th><th>spawn</th><th>listen</th></tr>
+        <tr><td>谁启动 Delphi</td><td>消费者拉起子进程</td><td>你自己启动，常驻</td></tr>
+        <tr><td>传输</td><td>stdin / stdout</td><td>命名管道 / Unix 套接字</td></tr>
+        <tr><td>挂调试器</td><td>难</td><td>直接 F9</td></tr>
+        <tr><td>加并发</td><td>改 pool_size 重启</td><td>再起一个进程</td></tr>
+      </table>
+      <p style="margin:10px 0 0;font-size:13.5px;color:var(--muted)">只走本机传输，刻意不开 TCP。<code>ipc_submit</code> 把进程管理交给独立的 ecp.ipc 服务。</p>
+    </div>
+  </div>
+  <pre><code>┌──────────┬────────────┬─────────────┬──────────────┬────────────┐
+│ magic 4B │ hdr_len 4B │ body_len 4B │ header(JSON) │ body(raw)  │
+│  "LGF1"  │   大端序   │    大端序   │    UTF-8     │  原始字节  │
+└──────────┴────────────┴─────────────┴──────────────┴────────────┘
+magic 不匹配 = 流失步（多半是老代码 WriteLn 污染了 stdout）→ 立即重启 worker，不尝试重新同步</code></pre>
+</section>
+
+<!-- ============ EVOLVE ============ -->
+<section id="evolve">
+  <h2>演进与灰度</h2>
+  <p class="sub">终点是逐步用 Go 替换 Delphi，对外 HTTP API 和网关配置都不变。</p>
+  <div class="phase">
+    <div class="card"><h4>验证链路</h4><p>部署 echo / hello，跑通 HTTP → LiteGate → NATS → 消费者。长期保留作对照组，出问题时切过去立刻分清是链路还是业务。</p></div>
+    <div class="card"><h4>压测框架</h4><p>fakedelphi + delphi_ipc，故意随机崩溃、卡死，验证进程池、重启和超时强杀。</p></div>
+    <div class="card"><h4>接入真 Delphi</h4><p>框架已验证，剩下的只有编码和业务问题。</p></div>
+    <div class="card"><h4>Go 逐步替换</h4><p>新旧实例加入同一 queue_group / durable，按实例数调整比例，随时回滚。</p></div>
+  </div>
+  <div class="note ok">负载分担完全由 NATS Queue Group / Durable Consumer 决定，所以灰度<b>不需要改网关一行配置</b>。</div>
+</section>
+
+<!-- ============ EXAMPLE ============ -->
+<section id="example">
+  <h2>端到端示例</h2>
+  <p class="sub">第三方按 topic 投递可靠消息，消费者写库。</p>
+  <div class="card">
+    <div class="tabs" data-group="ex">
+      <button class="on" data-pane="ex-gw">① 网关路由</button>
+      <button data-pane="ex-call">② 第三方调用</button>
+      <button data-pane="ex-cs">③ 消费者订阅</button>
+      <button data-pane="ex-h">④ 业务 Handler</button>
+    </div>
+<div class="pane on" id="ex-gw"><pre><code># sites/mq.yaml
+site: mq.example.com
+routes:
+  - name: third-party-publish
+    match: { path: /mq/publish, method: [POST] }
+    action:
+      type: nats
+      mode: jetstream_publish
+      connection: default
+      subject_from: query.topic
+      subject_prefix: "legacy."
+      subject_allowlist: [order_created, user_updated]
+      max_in_flight: 1000
+      stream:
+        name: LEGACY_STREAM
+        create_if_absent:
+          subjects: ["legacy.>"]
+          retention: workqueue
+          storage: file
+          max_age: 72h
+          duplicates: 2m
+          replicas: 1
+      response_body: '{"code":0,"request_id":"{{request_id}}","seq":{{sequence}}}'</code></pre></div>
+<div class="pane" id="ex-call"><pre><code>curl -X POST "https://mq.example.com/mq/publish?topic=order_created" \
+  -H "Idempotency-Key: order-1001" \
+  -H "Content-Type: application/json" \
+  -d '{"order_id":"1001","amount":19900}'
+
+# 202 {"code":0,"request_id":"6f1c...","seq":42}
+# 同一 Idempotency-Key 在 2 分钟内重发：仍是 seq 42，不会重复入队</code></pre>
+<p style="font-size:13.5px;color:var(--muted)">内部 Go 服务可以用 <code>pkg/natspub</code>，自动生成幂等键并对网络错误和 429/502/503/504 重试。</p></div>
+<div class="pane" id="ex-cs"><pre><code>// topic.json
+{
+  "topics": [{
+    "enabled": true,
+    "subject": "legacy.order_created",
+    "classname": "order_created",
+    "mode": "jetstream",
+    "stream": "LEGACY_STREAM",
+    "durable": "ORDER_CREATED_WORKERS",
+    "concurrency": 8,
+    "ack_wait": "30s",
+    "nack_delay": "2s",
+    "max_deliver": 5
+  }]
+}</code></pre></div>
+<div class="pane" id="ex-h"><pre><code>type OrderCreated struct{ db *sql.DB }
+
+func (h *OrderCreated) HandleEvent(ctx context.Context, req *natsproto.Request) (consumer.Action, error) {
+    var ev struct{ OrderID string `json:"order_id"` }
+    if err := json.Unmarshal(req.Body, &amp;ev); err != nil {
+        return consumer.Discard(err)          // 毒消息：Term，不再重投
+    }
+    // 去重标记与业务写入在同一事务内提交
+    err := h.saveOnce(ctx, req.RequestID, ev.OrderID)
+    if err != nil {
+        return consumer.Retry(err)            // 暂态错误：Nak，服务端延迟重投
+    }
+    return consumer.Success()                 // Ack
+}</code></pre></div>
+  </div>
+</section>
+
+<!-- ============ BOUNDARY ============ -->
+<section id="boundary">
+  <h2>责任边界</h2>
+  <p class="sub">每一项保证都有明确的负责方。</p>
+  <div class="card"><table>
+    <tr><th>保证</th><th>负责方</th></tr>
+    <tr><td>调用方身份、限流、subject 不越界</td><td><span class="tag gw">LiteGate</span> + <span class="tag mq">NATS 账号权限</span></td></tr>
+    <tr><td>发布侧重复提交只入队一次（窗口内）</td><td><span class="tag gw">LiteGate MsgId</span> + <span class="tag mq">JetStream duplicates</span></td></tr>
+    <tr><td>消息持久化、重投、定时投递</td><td><span class="tag mq">JetStream</span></td></tr>
+    <tr><td>不积压丢消息、长任务不重复、毒消息不死循环</td><td><span class="tag cs">natsconsume</span></td></tr>
+    <tr><td><b>业务只执行一次</b></td><td><span class="tag biz">业务 Handler</span>：在数据库事务内以 Request-Id 或业务键去重</td></tr>
+    <tr><td>Stream 容量、副本、死信 advisory</td><td><span class="tag mq">NATS 运维</span></td></tr>
+  </table></div>
+  <div class="note">整条链路是<b>至少一次</b>投递。消费者在「事务已提交」和「回复已送达」之间崩溃时，外部无法区分它死在提交前还是提交后，消息一定会被重投。这个窗口只能在数据库事务里关闭，任何一层都替代不了。</div>
+<pre><code>BEGIN;
+  INSERT INTO processed_requests(request_id, result) VALUES (:req_id, ...);  -- request_id 唯一索引
+  -- 主键冲突 → 已执行过 → 回滚并返回上次结果
+  ...业务写入...
+COMMIT;</code></pre>
+</section>
+
+<!-- ============ PITFALLS ============ -->
+<section id="pitfalls">
+  <h2>常见坑</h2>
+  <div class="grid g2">
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">用 publish 做写库任务</h4><p style="margin:0;font-size:14px;color:var(--muted)">Core NATS 不持久化，消费者不在线就丢。写库一律用 jetstream_publish。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">异步消息拿 Deadline 当过期丢弃</h4><p style="margin:0;font-size:14px;color:var(--muted)">排队是可靠投递的正常现象。LiteGate-Deadline 只在配置 message_deadline 时下发，表示业务有效期。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">request 模式不回复</h4><p style="margin:0;font-size:14px;color:var(--muted)">网关会一直等到 timeout 才返回 504，白白占用在途配额。框架会自动回复，自己写原生消费者时要注意。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">网关配了 envelope_json</h4><p style="margin:0;font-size:14px;color:var(--muted)">natsconsume 模板只解析 nats_headers，配 envelope_json 时 Handler 收到的是整块 JSON 信封。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">多条路由共用 Stream 建流</h4><p style="margin:0;font-size:14px;color:var(--muted)">谁先收到请求谁建流。共用 Stream 且需要定时投递时，每条路由的 create_if_absent 都要写 allow_msg_schedules: true。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">日志里打印 Query 和 Body</h4><p style="margin:0;font-size:14px;color:var(--muted)">可能包含 token、手机号。只记录 Request-Id、Path、耗时和结果分类。</p></div>
+  </div>
+</section>
+
+<footer>
+  相关文档：<a href="nats_capability_matrix.md">能力矩阵与消费者契约</a> · <a href="nats_deployment_guide.md">联动部署指南</a> · <a href="user/04-actions/nats-sse.md">NATS SSE</a> · <a href="user/04-actions/nats-events.md">可靠事件通知</a> · <a href="nats_architecture.md">本文 Markdown 版</a>
+</footer>
+</main>
+</div>
+
+<script>
+// tabs
+document.querySelectorAll('.tabs').forEach(function(bar){
+  bar.addEventListener('click',function(e){
+    var b=e.target.closest('button'); if(!b) return;
+    bar.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x===b)});
+    var card=bar.parentElement;
+    card.querySelectorAll(':scope > .pane').forEach(function(p){p.classList.toggle('on',p.id===b.dataset.pane)});
+  });
+});
+
+// toc highlight
+var links=[].slice.call(document.querySelectorAll('#toc a'));
+var obs=new IntersectionObserver(function(es){
+  es.forEach(function(en){
+    if(en.isIntersecting){links.forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+en.target.id)})}
+  });
+},{rootMargin:'-20% 0px -70% 0px'});
+document.querySelectorAll('main section').forEach(function(s){obs.observe(s)});
+
+// wizard
+var W={
+  start:{q:'调用方需要拿到业务处理结果吗？',o:[['需要，同步等结果','sync'],['不需要，交出去就行','async'],['要推给浏览器','browser']]},
+  sync:{r:{mode:'request',cs:'mode: "request" + RequestHandler',why:'网关等消费者回复后原样返回状态码与 Body。至多一次，网关不重试；消费者容量满时立即 503。',tip:'有副作用的同步接口也要按 LiteGate-Request-Id 做幂等，因为客户端超时后可能重试。'}},
+  async:{q:'消息丢了能接受吗？',o:[['不能丢（写库、计费、订单）','durable'],['可以丢（状态通知、会被覆盖）','lossy']]},
+  durable:{q:'需要在未来某个时间点才执行吗？',o:[['需要定时 / 延迟','sched'],['立即投递','js']]},
+  js:{r:{mode:'jetstream_publish',cs:'mode: "jetstream" + EventHandler',why:'拿到 PubAck 才回 202；Idempotency-Key 在 duplicates 窗口内去重；消费者按空闲容量拉取，Ack/Nak/Term 决定归宿。',tip:'设置 max_deliver（建议 3–5）防止毒消息死循环；业务在事务内去重。'}},
+  sched:{r:{mode:'jetstream_publish + schedule',cs:'mode: "jetstream"，消费者无需改动',why:'消息到点由 NATS 服务端投递到目标 subject；同 key 再发即改期，jetstream_cancel_schedule 幂等取消。',tip:'需要 NATS ≥ 2.12，Stream 开启 allow_msg_schedules；max_delay 必须小于 Stream 的 max_age。'}},
+  lossy:{r:{mode:'publish',cs:'任意 Core NATS 订阅者，或作为 SSE 广播源',why:'Flush 后即回 202，只投给当时在线的订阅者，不持久化。',tip:'一旦发现“其实不能丢”，直接换成 jetstream_publish，调用方不用改。'}},
+  browser:{q:'浏览器离线期间的消息需要补推吗？',o:[['不需要，在线收到就行','sse'],['需要，还要确认处理','sse2']]},
+  sse:{r:{mode:'subscribe',cs:'不经过 natsconsume，网关直接推 SSE',why:'Core NATS 广播 → SSE，有界缓冲、心跳、租户限额。浏览器重连后应重新查询当前状态。',tip:'私有数据务必给路由配置鉴权中间件。'}},
+  sse2:{r:{mode:'jetstream_subscribe + jetstream_ack',cs:'不经过 natsconsume，网关为每个订阅身份维护 durable consumer',why:'离线续推，客户端处理后用签名 ACK token 确认，至少一次。',tip:'所有网关节点共用同一个 event_ack_secret，LITEGATE_NODE_ID 必须稳定且唯一。'}}
+};
+var path=[];
+function render(k){
+  var el=document.getElementById('wiz'),n=W[k],h='';
+  if(path.length) h+='<div class="crumbs">'+path.join(' → ')+'</div>';
+  if(n.q){
+    h+='<div class="q">'+n.q+'</div><div class="opts">';
+    n.o.forEach(function(o){h+='<button data-k="'+o[1]+'" data-l="'+o[0]+'">'+o[0]+'</button>'});
+    h+='</div>';
+  }else{
+    var r=n.r;
+    h+='<div class="result"><div style="font-size:13px;color:var(--muted)">推荐网关模式</div>'+
+       '<div style="font-size:22px;font-weight:700;color:var(--gw);margin:2px 0 10px"><code style="font-size:20px">'+r.mode+'</code></div>'+
+       '<div class="kv"><b>消费端</b><span>'+r.cs+'</span><b>行为</b><span>'+r.why+'</span><b>注意</b><span>'+r.tip+'</span></div></div>';
+  }
+  if(path.length) h+='<button class="reset">↺ 重新选择</button>';
+  el.innerHTML=h;
+  el.querySelectorAll('.opts button').forEach(function(b){b.onclick=function(){path.push(b.dataset.l);render(b.dataset.k)}});
+  var rs=el.querySelector('.reset'); if(rs) rs.onclick=function(){path=[];render('start')};
+}
+render('start');
+</script>
+</body>
+</html>

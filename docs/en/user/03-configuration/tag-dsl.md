@@ -42,9 +42,10 @@ litegate.http.routers.orders.match.path_prefix=/api
 
 These two lines are equivalent to the shortcut, except that the Router is named `orders`. Everything left out has a default:
 
-- No `entrypoints`: attached to `web` and `websecure`.
+- No `entrypoints`: attached to `web` and `websecure`, or `websecure` alone when `tls.enabled=true` or `tls.options` is set.
 - No `service`: the registering service with the default policy when no Service is declared; the Service when exactly one is declared.
 - No Host condition: any Host on the entrypoints.
+- Automatic HTTPS certificates: when the gateway has `auto_cert.enabled: true` and is listening on port `443`, public domains attached to `websecure` (including shortcut tags and default named routers) obtain ACME certificates automatically—no `certresolver` tag is needed. Plaintext-only routers with `entrypoints=web` do not trigger issuance.
 
 Resource names use lowercase letters, digits, `-` and `_`; property paths are lowercase.
 
@@ -222,7 +223,7 @@ resources:
       min_version: "1.3"
 ```
 
-Use `litegate.http.routers.api.middlewares=security@file`, `litegate.http.services.app.loadbalancer.serverstransport=backend@file`, and `litegate.http.routers.api.tls.options=modern@file`. Unqualified names resolve only locally; a local definition cannot shadow `@file`. Other suffixes, missing resources and qualified declaration names are rejected. Local middleware names are isolated by provider instance, namespace and Service, including Services sharing one Host. Shared middlewares use the same types and properties as the label DSL.
+Use `litegate.http.routers.api.middlewares=security@file`, `litegate.http.services.app.loadbalancer.serverstransport=backend@file`, and `litegate.http.routers.api.tls.options=modern@file`. Unqualified names resolve only locally; a local definition cannot shadow `@file`. Docker HTTP routers and chains can also use `security@docker` for middleware declared in the same catalog and namespace. Standalone container labels and Swarm service labels each have their own scope. Missing or conflicting definitions reject the dependent workload. Local middleware names are isolated by provider instance, namespace and Service, including Services sharing one Host. Shared middlewares use the same types and properties as the label DSL.
 
 TLS options require an existing TLS entrypoint and govern a Host across all ports. Conflicting effective policies reject the entire candidate. Central options cannot be assigned to catch-all Hosts. Existing legacy catch-all TLS settings remain supported and cannot bypass a concrete Host's client-certificate policy. Custom site certificates and cached identities survive policy updates. Options configure protocol versions, TLS 1.2 ciphers and optional/required client authentication; they do not select a named certificate resolver or change unified ACME configuration.
 

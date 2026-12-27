@@ -97,7 +97,18 @@ routes:
 
 ### B-2：后端只挂了 `/sub_callback` —— 必须 rewrite
 
-如果子账号服务只在 `/sub_callback` 上监听、不认识 `/callback`，那么直转会 404，必须把路径改写成后端认识的样子：
+如果子账号服务只在 `/sub_callback` 上监听、不认识 `/callback`，那么直转会 404，必须把路径改写成后端认识的样子。可以用 v2 的 `=/path` 精确路径列表简写与 `rewrite: /sub_callback` 静态路径替换：
+
+```yaml
+site: cb.example.com
+=/callback:
+  - match: {query: {state: "sub.*"}}
+    rewrite: /sub_callback           # 改成后端注册的路径
+    proxy: 10.0.0.2:9091
+  - proxy: 10.0.0.1:9091
+```
+
+如果习惯显式 `routes` 列表写法，也完全等价：
 
 ```yaml
 site: cb.example.com
@@ -125,14 +136,13 @@ routes:
 
 ## 4. 三个必看的注意事项
 
-### ① 同一 path 上的多条路由要用 `priority` 明确先后
+### ① 同一 path 上的多条路由先后顺序与 `priority`
 
-站点内的路由按固定顺序尝试：显式 `priority` 更高的先试；同等优先级下，精确路径（`path:`）排在带附加条件的规则路由之前。所以：
+站点内的路由按固定顺序尝试：显式 `priority` 更高的先试；在**同一精确路径（如 `=/callback` 或 `path: "/callback"`）且相同优先级**下，带附加条件（`query`、`header`、`method`、`rule`）的路由会自动排在无条件兜底路由之前。因此：
 
-- 上面的写法给子账号规则 `priority: 200`、主账号 `priority: 100`，子账号规则先试，主账号写成 `rule: 'Path("/callback")'` 或 `path: "/callback"` 都可以；
-- **如果两条都不写 `priority`**，主账号的 `path: "/callback"` 会先命中，`state=sub.` 的回调也会被送到主账号后端。
-
-**规则**：同一个 path 靠 query / header 等附加条件区分时，给更具体的那条显式写更高的 `priority`。路由规则见 [命名条件与优先级](../cookbook/06-matchers.md#3-谁先匹配优先级规则)。
+- 使用 `=/callback:` 列表简写（或两条都写 `match.path: "/callback"`）时，带 `query` 条件的子账号路由会自动先于无条件的主账号兜底路由匹配，无需手写 `priority`；
+- 如果把路径写在 `rule: 'Path("/callback") && ...'` 里，而主账号写成 `path: "/callback"`，由于精确路径字段 `path:` 的层级高于纯 `rule` 路由，就必须像上面的 `routes` 示例一样给子账号显式写更高的 `priority: 200`（或者统一使用 `=/callback` / `path: "/callback"`）；
+- 同一路径下有多条不同的条件路由需要指定先后时，仍可用显式 `priority` 控制顺序。路由规则见 [命名条件与优先级](../cookbook/06-matchers.md#3-谁先匹配优先级规则)。
 
 ### ② `state` 必须是单值，且不能只靠前缀做安全
 

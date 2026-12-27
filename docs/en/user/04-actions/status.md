@@ -1,7 +1,7 @@
 # Status Action (System Status Dashboard)
 
 
-The `status` Action enables the gateway to render a premium, responsive system status monitoring dashboard directly to users or administrators. It automatically collects traffic metrics, QPS, latency, live metrics, and historical health status for all sites and proxy routes within the gateway, without the need to deploy complex third-party stacks like Prometheus and Grafana.
+The `status` Action renders a system status dashboard directly to users or administrators. It displays request counts, latency, and recent request success/failure samples for sites and proxy routes, without requiring Prometheus or Grafana.
 
 It also supports multi-tenant security isolation and structured JSON output for third-party scrapers.
 
@@ -21,6 +21,23 @@ routes:
 ```
 
 Accessing this route (e.g., `http://example.com/status`) will render the system status dashboard.
+
+Request statistics require either `metrics.enabled` or `dashboard.enabled` in the global configuration. A `status` route alone does not enable collection. For a public status page without the admin dashboard, use this in `config.yaml`:
+
+```yaml
+metrics:
+  enabled: true
+  address: 127.0.0.1
+  port: 9090
+```
+
+Status pages share an in-memory statistics snapshot for up to approximately one second. The page waits five seconds after a request completes before polling again, pauses and cancels in-flight requests while hidden, and times out each request after ten seconds. Chart filters use the data already received.
+
+Failed or timed-out refreshes, or more than 30 seconds without a successful refresh, display `STALE` and the last successful refresh time while retaining existing data. The warning clears after recovery. Cancellation when hiding a tab is not reported as a failure; returning to the tab immediately checks data age. Chart axes and sample tooltips consistently use browser-local `HH:MM:SS`.
+
+Daily requests follow the gateway's local calendar day and are separate from cumulative requests. Statistics are held in memory and start over after a restart or statistics cleanup. Service mode uses current endpoint availability: no available endpoints means `Outage/offline`, partial availability means `Degraded/degraded`, and all available means `Operational/online`.
+
+Historical uptime is not recorded; the page states this explicitly and `.Sites[].History` is empty for custom templates. Route and endpoint charts show actual recent request samples, not uptime over the past 30 days.
 
 ---
 

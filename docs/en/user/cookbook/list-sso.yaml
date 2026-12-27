@@ -1,7 +1,8 @@
 # Copy to ./sites/list.yaml. Use together with list-config.yaml.
-# Replace the host, root, session secret, and bcrypt password hash before use.
-site: 192.168.50.24
+# Replace root, session secret and bcrypt hash using litegate -secret / -hash.
+site: "0.0.0.0"
 entrypoints: [web]
+https: false
 auth:
   type: sso
   secret: REPLACE_WITH_RANDOM_SECRET_AT_LEAST_32_BYTES
@@ -9,8 +10,8 @@ auth:
     demo: REPLACE_WITH_BCRYPT_HASH
   session_ttl: 3600
   cookie_same_site: lax
-  cookie_secure: false # HTTP LAN demo only. Use true with HTTPS.
+  cookie_secure: false # Local HTTP demo only. Use true with HTTPS.
 list:
-  root: ./www
+  root: ./www # Relative to the working directory; create it first.
   title: LiteGate File Browser
   show_hidden: false

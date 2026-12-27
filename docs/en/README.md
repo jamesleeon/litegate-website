@@ -1,5 +1,7 @@
 # LiteGate documentation
 
+[Supported features](features.md) ? [Keyword index](keywords.md)
+
 LiteGate is a single-binary HTTP / TCP gateway. It sits in front of your websites, APIs and private services, accepts traffic, sets up HTTPS automatically and forwards requests by rule. This documentation describes how the current code is used.
 
 [中文](../zh-cn/README.md) · [English](../en/README.md)
@@ -39,12 +41,13 @@ Pick the scenario closest to your needs, adapt the "Start" pages to your own dom
 
 ### Publish private services / reach private assets remotely
 
-- Start: [Connect configuration](user/09-advanced/connect.md) · [Connect scenarios](user/09-advanced/connect-scenarios.md) · [Accessing database TCP assets](database-proxy-solution.md)
+- Start: [Connect configuration](user/09-advanced/connect.md) · [Connect scenarios](user/09-advanced/connect-scenarios.md) · [Cloud primary + private standby failover](user/09-advanced/connect-failover.md) · [Accessing database TCP assets](database-proxy-solution.md)
 - More: [Forward or Connect](user/09-advanced/forward-and-connect.md) · [Forward tunnels and HTTP forward proxies](forward-vs-forward-proxy.md) · [Publish an HTTP service with the CLI](user/09-advanced/connect-cli-http.md) · [Ingress entrypoint plugins](ingress-plugin-guide.md)
 
 ### Certificates and HTTPS
 
 - Start: [Auto-Cert](user/06-certificates/auto-cert.md) · [Certificate issuance guide](user/06-certificates/certificate-application-guide.md)
+- Upgrade: [Upgrading to the native ACME engine (lego removed)](user/06-certificates/native-acme-migration.md)
 - More: [DNS providers](user/06-certificates/dns-providers.md) · [Local CA](user/06-certificates/local-ca.md) · [On-demand certificates](user/06-certificates/on-demand-cert.md) · [On-Demand TLS (SaaS)](on_demand_tls.md) · [Dynamic DNS](user/06-certificates/ddns.md) · [Internal DNS on multiple nodes](dynamic-dns-multi-node.md) · [ECH](user/06-certificates/ech.md) · [LAN CA and mTLS](user/06-certificates/lan-ca-and-mtls.md) · [Connect CSR delegation](user/06-certificates/connect-csr-delegation.md) · [CredKeeper](user/06-certificates/credkeeper.md) · [Sealed Secrets](user/06-certificates/sealed-secrets.md)
 
 ### Login and protection
@@ -65,7 +68,7 @@ Pick the scenario closest to your needs, adapt the "Start" pages to your own dom
 ### Multi-tenant SaaS (IDS)
 
 - Start: [IDS overview](ids-overview.md) · [IDS business decision recipes](ids-recipes.md)
-- More: [IDS Provider development and deployment](ids-provider-plugin-guide.md) · [IDS plugin constraints and troubleshooting](ids-plugin-caveats.md) · [IDS Provider acceptance guide](ids_testing_guide.md) · [Choosing Go or WASM](ids-go-vs-wasm.md) · [Experimental IDS WASM](ids-wasm-plugin-guide.md) · [OpenAPI MD5 compatibility Provider](openapi-md5-ids-plugin.md) · [IDS request governance](user/05-middleware/ids-governance.md)
+- More: [SaaS login and cluster routing](ids-saas-session-guide.md) · [IDS Provider development and deployment](ids-provider-plugin-guide.md) · [IDS plugin constraints and troubleshooting](ids-plugin-caveats.md) · [IDS Provider acceptance guide](ids_testing_guide.md) · [OpenAPI MD5 compatibility Provider](openapi-md5-ids-plugin.md) · [IDS request governance](user/05-middleware/ids-governance.md)
 
 When something goes wrong, start with [Common errors](user/cookbook/04-pitfalls.md). More recipes are in the [Cookbook](user/cookbook/README.md).
 
@@ -74,7 +77,7 @@ When something goes wrong, start with [Common errors](user/cookbook/04-pitfalls.
 ## Step 3: concepts and reference
 
 - Concepts: [Sites and routes](user/02-concepts/sites-and-routes.md) · [Actions](user/02-concepts/actions.md) · [Routing priority](user/02-concepts/routing-priority.md) · [Unified entry model](user/02-concepts/unified-entry-model.md) · [Service tag architecture](user/02-concepts/tag-architecture.md) · [How discovery works](user/02-concepts/discovery.md)
-- Configuration: [Site YAML structure and fields](user/03-configuration/site-yaml-v2-concepts.md) · [Site configuration reference](user/03-configuration/site-config.md) · [Global `config.yaml`](user/03-configuration/global-config.md) · [Configuration structure and best practices](user/03-configuration/config-structure.md) · [Entrypoints](user/03-configuration/entrypoints.md) · [Stream configuration](user/03-configuration/stream-config.md) · [Rewrite](user/03-configuration/rewrite.md) · [Upstream DNS](user/03-configuration/upstream-dns.md) · [Service tag reference](user/03-configuration/tag-reference.md) · [Management endpoints](user/03-configuration/api.md)
+- Configuration: [Site YAML structure and fields](user/03-configuration/site-yaml-v2-concepts.md) · [Site configuration reference](user/03-configuration/site-config.md) · [Global `config.yaml`](user/03-configuration/global-config.md) · [Configuration structure and best practices](user/03-configuration/config-structure.md) · [Entrypoints](user/03-configuration/entrypoints.md) · [Stream configuration](user/03-configuration/stream-config.md) · [Local development (`litegate dev`)](user/03-configuration/local-development.md) · [Routing tests (`litegate test`)](user/03-configuration/config-tests.md) · [Rewrite](user/03-configuration/rewrite.md) · [Upstream DNS](user/03-configuration/upstream-dns.md) · [Service tag reference](user/03-configuration/tag-reference.md) · [Management endpoints](user/03-configuration/api.md)
 - Middleware: [Pipeline order](user/05-middleware/pipeline.md) · [Path and redirect](user/05-middleware/path-and-redirect.md)
 - Other actions: [Respond](user/04-actions/respond.md) · [Redirect](user/04-actions/redirect.md) · [Status dashboard](user/04-actions/status.md)
 - Command line: [CLI reference](user/01-getting-started/cli-reference.md)

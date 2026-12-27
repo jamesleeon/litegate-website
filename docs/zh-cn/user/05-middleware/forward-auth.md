@@ -213,11 +213,28 @@ access_control:
 | `request_headers` | `[Cookie, Authorization, Accept]` | 发给鉴权服务的请求头白名单，空数组表示不转发 |
 | `copy_headers` | 四个 `Remote-*` 身份头 | 从成功鉴权响应复制到业务请求的头，空数组表示不复制 |
 | `response_headers` | 同 `copy_headers` | 兼容旧字段，不能与 `copy_headers` 同时配置 |
+| `max_response_body_size` | `1048576`（1 MiB） | 鉴权响应正文上限，单位为字节；正整数，不支持 `-1` 无上限 |
+| `forward_response_body` | `false` | 是否保留 401/403 或有效登录跳转的正文及 Content-Type；默认生成纯文本 |
+
+头列表可以是 YAML 数组、逗号分隔字符串或 JSON 数组字符串；显式空数组/空字符串表示不转发对应头。数字与布尔参数也接受标签字符串，会忽略首尾空白；布尔字符串不区分大小写，但只接受 true/false，不接受 1/0/yes。例如同一服务中的命名中间件：
+
+```yaml
+labels:
+  - litegate.http.routers.app.middlewares=login
+  - litegate.http.middlewares.login.forward_auth.address=http://authelia:9091/api/authz/forward-auth
+  - litegate.http.middlewares.login.forward_auth.request_headers=Cookie,Authorization,Accept
+  - litegate.http.middlewares.login.forward_auth.copy_headers=Remote-User,Remote-Groups
+  - litegate.http.middlewares.login.forward_auth.max_response_body_size=1048576
+  - litegate.http.middlewares.login.forward_auth.forward_response_body=true
+```
+
+此片段需与该服务的路由、端口和入口标签一起使用。新响应参数用于原生 YAML/命名标签中间件，不表示 Kubernetes CRD 暴露了相同字段。
 
 - 仅 2xx 放行；401/403 拒绝；302/303/307/308 返回浏览器登录跳转。超时、连接错误、5xx 和意外状态返回 503，不放行，没有鉴权缓存。
 - 网关生成 `X-Forwarded-Method/Proto/Host/Uri/For`，URI 包含原始查询参数；IP 和 HTTPS 状态使用宿主已解析的可信信息。前面有其他代理时，正确设置 LiteGate 的可信代理。
 - 默认身份头及复制白名单中的目标头，会先从客户端请求清除；只有鉴权服务返回的白名单头可以注入。后端应只允许网关访问，不要通过后续配置覆盖身份头。
-- 保留鉴权响应的 `Set-Cookie`；拒绝时保留 `WWW-Authenticate`。正文由网关生成，不转发鉴权服务 HTML。
+- 对 2xx 及上述允许返回的拒绝/跳转状态，放行或复制身份/Cookie 前先检查响应正文，包括声明长度和分块响应。超限返回 401，读取中断返回 503，均不进入业务后端。5xx 等不支持状态直接返回 503，不读取正文，也不会因错误页超限变为 401。升级后即使不配置新字段，也默认执行 1 MiB 上限；若已有鉴权响应更大，需显式调整。
+- 保留有效鉴权响应的 `Set-Cookie`；拒绝时保留 `WWW-Authenticate`。默认正文由网关生成；设置 `forward_response_body: true` 后，可返回鉴权服务的 JSON/HTML 正文及 Content-Type，仍强制 `Cache-Control: no-store`，并检查跳转地址。5xx 和其他不支持的状态仍返回 503，不透传其正文；HEAD 不发送正文。
 - 鉴权 HTTPS 使用系统证书验证；内部调用不使用环境 HTTP 代理。客户端取消会取消鉴权请求。
 - WebSocket 握手会鉴权，升级后的消息不逐条鉴权。
 
@@ -227,11 +244,14 @@ access_control:
 
 上述五项已在 Linux 测试机、Authelia 4.39.28 和 LiteGate 编译产物上验证；仓库还覆盖配置简写、路径重写、请求体保留、取消和错误跳转等测试。
 
+新增响应上限、可选正文透传与标签字符串参数已用本地 HTTP 测试服务验证，包括成功响应超限不得放行、分块/截断响应、拒绝正文、HEAD 和非法跳转；本轮未重新执行真实 Authelia 容器验收。
+
 | 现象 | 检查位置 |
 |---|---|
 | 登录后反复跳转 | Cookie domain 是否覆盖应用和门户；是否 HTTPS；浏览器是否接受证书并保存 Cookie |
 | 未登录立即 403 | Authelia domain、访问规则和 session cookie domain |
 | 返回 503 | 鉴权地址是否可达；接口路径、服务健康、超时和 TLS 验证 |
+| 返回 401，正文为 Authorization response too large | 鉴权响应是否超过 `max_response_body_size`；缩小响应或调整上限 |
 | 未知 `forward_auth` | 是否为最新默认构建；自定义入口是否导入插件包 |
 | 身份头为空 | `copy_headers`、应用读取的头名称，以及后续配置是否覆盖 |
 | 非标准 HTTPS 端口跳转不对 | `authelia_url`、`default_redirection_url` 是否包含实际端口，例如 `:18443` |

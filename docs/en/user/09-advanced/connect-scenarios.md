@@ -10,4 +10,5 @@ For availability, test connection recovery and node failure with the current con
 
 - [Connect](connect.md)
 - [CLI HTTP](connect-cli-http.md)
+- [Cloud primary + private standby failover (connect://)](connect-failover.md)
 - [CSR delegation](../06-certificates/connect-csr-delegation.md)

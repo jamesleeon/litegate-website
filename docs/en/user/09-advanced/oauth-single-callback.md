@@ -97,7 +97,18 @@ The matching rule already sends the request to the right service, and both servi
 
 ### B-2: the backend only serves `/sub_callback` — rewrite required
 
-If the sub-account service only listens on `/sub_callback` and doesn't know `/callback`, a direct forward gets 404, so rewrite the path into the form the backend knows:
+If the sub-account service only listens on `/sub_callback` and doesn't know `/callback`, a direct forward gets 404, so rewrite the path into the form the backend knows. You can use the v2 `=/path` exact-path list shorthand together with the static path replacement `rewrite: /sub_callback`:
+
+```yaml
+site: cb.example.com
+=/callback:
+  - match: {query: {state: "sub.*"}}
+    rewrite: /sub_callback           # the path the backend registers
+    proxy: 10.0.0.2:9091
+  - proxy: 10.0.0.1:9091
+```
+
+The explicit `routes` list form is completely equivalent:
 
 ```yaml
 site: cb.example.com
@@ -125,14 +136,13 @@ routes:
 
 ## 4. Three things to get right
 
-### ① Make the order explicit with `priority` when several routes share a path
+### ① Ordering and `priority` when several routes share a path
 
-Routes in a site are tried in a fixed order: higher explicit `priority` first; at equal priority, exact paths (`path:`) come before rule routes with extra conditions. Therefore:
+Routes in a site are tried in a fixed order: higher explicit `priority` first; on **the same exact path (such as `=/callback` or `path: "/callback"`) at equal priority**, routes with extra conditions (`query`, `header`, `method`, `rule`) are automatically ordered before unconditional fallback routes. Therefore:
 
-- The configuration above gives the sub-account rule `priority: 200` and the main account `priority: 100`, so the sub-account rule is tried first, and the main account can be written as either `rule: 'Path("/callback")'` or `path: "/callback"`;
-- **if neither route has a `priority`**, the main account's `path: "/callback"` matches first and `state=sub.` callbacks also go to the main-account backend.
-
-**Rule**: when the same path is split by query/header conditions, give the more specific route an explicitly higher `priority`. For the routing order see [Named matchers and priority](../cookbook/06-matchers.md#3-which-route-matches-first-priority-rules).
+- With the `=/callback:` list shorthand (or when both routes set `match.path: "/callback"`), the conditional sub-account route automatically runs before the unconditional main-account fallback without needing an explicit `priority`;
+- If you put the path inside `rule: 'Path("/callback") && ...'` while the main account uses `path: "/callback"`, the exact-path `path:` tier ranks ahead of pure `rule` routes, so you must give the sub-account route a higher `priority: 200` as in the `routes` example above (or use `=/callback` / `path: "/callback"` on both);
+- When several conditional routes share a path and need a specific order, use explicit `priority`. For the routing order see [Named matchers and priority](../cookbook/06-matchers.md#3-which-route-matches-first-priority-rules).
 
 ### ② `state` must be single-valued, and the prefix is not a security check
 

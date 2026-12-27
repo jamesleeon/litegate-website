@@ -1,16 +1,17 @@
-# Copy to ./sites/list.yaml. Use together with list-config.yaml.
-# Replace the host, root, session secret, and bcrypt password hash before use.
-site: 192.168.50.24
+# 保存为 sites/list.yaml，与 list-config.yaml 配套；不要同时加载其他同站点示例。
+# 用 litegate -secret 与 litegate -hash '你的密码' 的输出替换密钥和哈希。
+site: "0.0.0.0"
 entrypoints: [web]
+https: false
 auth:
   type: sso
-  secret: REPLACE_WITH_RANDOM_SECRET_AT_LEAST_32_BYTES
+  secret: REPLACE_WITH_RANDOM_SECRET_AT_LEAST_32_BYTES # 每个私有站点使用独立密钥。
   users:
-    demo: REPLACE_WITH_BCRYPT_HASH
+    demo: REPLACE_WITH_BCRYPT_HASH # 完整 bcrypt 哈希；登录时输入原始密码。
   session_ttl: 3600
   cookie_same_site: lax
-  cookie_secure: false # HTTP LAN demo only. Use true with HTTPS.
+  cookie_secure: false # 仅本机 HTTP 演示；HTTPS 时改为 true。
 list:
-  root: ./www
+  root: ./www # 相对启动工作目录；先创建该目录。
   title: LiteGate File Browser
   show_hidden: false

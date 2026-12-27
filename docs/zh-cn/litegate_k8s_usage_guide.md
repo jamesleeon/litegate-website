@@ -37,7 +37,7 @@ spec:
 
 ## 相关文档与代码
 
-扩展策略、后端 filters、标准超时、会话保持、DNS/URI SAN 和认证资源的 YAML 示例见[矩阵验收与资源用法](../../examples/k8s-acceptance/README.md)。生产部署应先更新 TrafficPolicy CRD；Helm upgrade 不会自动更新 `crds/` 目录中已安装的 CRD。
+扩展策略、后端 filters、标准超时、会话保持、DNS/URI SAN 和认证资源的 YAML 示例见矩阵验收与资源用法 (`examples/k8s-acceptance/README.md`)。生产部署应先更新 TrafficPolicy CRD；Helm upgrade 不会自动更新 `crds/` 目录中已安装的 CRD。
 
 Helm 现在用 Secret 保存运行配置，自动生成的共享 `sticky_key` 在升级时保留；也可用 `existingConfigSecret` 接管配置。WebServer/SPA 与 Kubernetes API 一体化示例包含不可变前端文件、多副本共享挂载、升级回滚和 `/api` 的 JSON 503 兜底，见[Chart 使用说明](../../deploy/helm/litegate/README.md)。
 

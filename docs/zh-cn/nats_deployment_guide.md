@@ -83,8 +83,7 @@ listen: 0.0.0.0:4222
 # 监控端口只绑本机:它没有鉴权,暴露出去等于泄漏内部拓扑
 http: 127.0.0.1:8222
 
-# 单条消息上限。必须 ≥ 路由的 max_request_body,
-# 否则超限的请求会在发布时被服务端拒绝
+# 单条消息上限需留出 NATS Headers 和消息封装所需的空间
 max_payload: 2MB
 
 # JetStream。同步 hello world 用不到,但提前打开可以省一次重启;
@@ -267,7 +266,7 @@ NATS 尚未开鉴权,所以这里不需要 `user`/`password`。加了鉴权之�
   | 键 | 说明 |
   |---|---|
   | `tls_ca` | 校验服务端证书的 CA(PEM)。私有 CA 必填,否则走系统根证书 |
-  | `tls_cert` / `tls_key` | 客户端证书与私钥(mTLS),必须成对配置,否则加载期报错 |
+  | `tls_cert` / `tls_key` | mTLS 客户端证书与私钥，必须成对配置。每次 TLS 握手都会从同一路径重新读取，重连时可使用原路径轮换后的证书 |
   | `tls_server_name` | 覆盖证书校验用的主机名(按 IP 连接、证书只签了域名时用) |
   | `tls_first` | `true` 时先握手再收 INFO,对应服务端 `handshake_first` |
 
@@ -479,10 +478,11 @@ curl -s http://127.0.0.1:9101/metrics | grep 'consumer_messages_total'
 |---|---|---|---|
 | 503 | `no_responders` | 没有消费者订阅该 subject | 查消费者是否在跑、subject 是否拼错 |
 | 503 | `unavailable` | 网关连不上 NATS | 查 4222 连通、账号密码、防火墙 |
-| 503 | `rejected` | 在途超过 `max_in_flight` | 加消费者实例或调大上限 |
+| 429 | `rejected` | 在途超过 `max_in_flight` | 加消费者实例或调大上限 |
 | 504 | `timeout` | 消费者 5s 内没回复 | 看消费者的 `queue_wait` 与 `handler_duration` |
 | 502 | `bad_reply` | 回复格式非法 | 状态码必须 200–599;`request_id` 必须一致 |
-| 413 | `too_large` | 请求体超 `max_request_body` | 调大该值,并确认 ≤ NATS `max_payload` |
+| 502 | `error` | 其他上游错误，例如 Stream 缺失、发布权限拒绝、TLS 握手失败 | 查网关日志和 NATS 配置 |
+| 413 | `too_large` | 请求体或封装后的 NATS 消息超限 | 检查 `max_request_body` 和 `max_payload`，为 Headers 和 JSON/Base64 封装留余量 |
 | 启动失败 | — | `unknown action type: nats` | 编译了单文件而非 `./cmd/litegate` package，或使用了不含 NATS 的旧版本二进制 |
 | 启动失败 | — | `cannot unmarshal !!str '5s' into int` | 路由级 `timeout` 只接受整数秒,改成 `timeout: 5` 或 `request_timeout: 5s` |
 
@@ -574,7 +574,7 @@ authorization {
 
 **可靠性**
 
-- [ ] `max_payload` ≥ 路由的 `max_request_body`
+- [ ] `max_payload` 能容纳最大请求体及所用模式的 Headers 和封装开销
 - [ ] 每条路由都设了 `max_in_flight` —— **Core NATS 推送没有流控,积压是丢消息而不是排队**
 - [ ] 消费者用了 `queue_group`,多实例部署
 - [ ] `litegate plugins list` 确认 `nats` 在列

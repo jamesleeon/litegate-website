@@ -1,0 +1,19 @@
+# 保存为工作目录下的 config.yaml；站点规则另存为 sites/files.yaml。
+# 默认只允许本机访问：http://127.0.0.1:18080。
+mode: performance
+entrypoints:
+  web:
+    address: "127.0.0.1:18080" # 局域网共享时改为服务器的局域网 IP:端口。
+sites_dir: ./sites           # 相对于启动 litegate 的工作目录。
+streams_dir: ./streams
+http:
+  port: 18080
+  https_port: 0              # 本机 HTTP 示例，不启动兼容 HTTPS 端口。
+tls:
+  enabled: false
+auto_cert:
+  enabled: false
+dashboard:
+  enabled: false
+mcp:
+  enabled: false

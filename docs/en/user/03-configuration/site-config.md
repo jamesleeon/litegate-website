@@ -5,6 +5,33 @@
 
 # Site configuration reference (`sites/*.yaml`)
 
+## Current v2 syntax and MCP validation
+
+Site-level governance fields are defaults for all routes; site-level actions are fallbacks. To govern only the fallback, place both policy and action in an explicit `/` route. Prefer path keys and `match`; use `rule` only as an escape hatch. Path keys may add Header/Query conditions but cannot repeat `match.path` or `match.path_prefix`; method path keys also prohibit `match.method`. Request placeholders use `{...}`; templates use `{{...}}`.
+
+Generate canonical names: `to`, `lb`, `health`, `circuit_breaker`, `file_server`, `path_prefix`, `allow_browse`, `servers_transport`, and nested snake_case such as `trip_threshold` and `insecure_skip_verify`. Old aliases remain compatible. Successful MCP `validate_site_config` and `save_site_config` responses include non-fatal warnings; warnings are not validation failures. Saving preserves the submitted text without automatically formatting it.
+
+Integer duration fields also accept `30s` and `2m`, including PHP timeout/idle_timeout, circuit-breaker timeout, session_ttl, max_age and flush_interval. Integers retain their existing unit: usually seconds, but flush_interval uses milliseconds. Values must be exactly representable. `max_request_body_size` accepts `20MB` or `1MiB`; integers mean bytes. MB is decimal; MiB is binary.
+
+Use `/api: '@orders'` for a service reference; `service: orders` has no @ in its value. Explicit JSON is `respond: {json: {...}}`, allowing business fields named status/body and null values. Avoid implicit JSON detection. Use `publish_portal: true` for the portal and `publish: topic` for NATS. `/api/*` retains wildcard semantics; use `/api` for segment-prefix matching.
+
+Public domains without explicit `https` produce a warning. Select `https: true` or `https: false`. `litegate fmt site.yaml` renames aliases while preserving indentation, blank lines and quoting; `litegate fmt --write site.yaml` rewrites it, preserving comments. It also accepts `_shared.yaml`. Without a filename, it reads stdin.
+
+```yaml
+site: app.example.com
+https: true
+services:
+  orders:
+    to: [localhost:8080, localhost:8081]
+    lb: {strategy: least_conn}
+    circuit_breaker: {trip_threshold: 4, timeout: 30s}
+max_request_body_size: 20MB
+/api: '@orders'
+/health:
+  respond: {json: {status: ok, body: null}}
+spa: ./www
+```
+
 ## Notify shortcuts and business JWT
 
 ```yaml
@@ -24,7 +51,7 @@ notify:
   offline: auth.subscriber
 ```
 
-Exact-path publish accepts POST; subscribe accepts GET. publish: true means the portal, not NATS. JWT requires exactly one of secret (HS256/384/512) or jwks_url (RS/ES). token_from selects header or cookie:name in order; tenant_claim requires subject_claim. Match issuer/audience to the issuer's contract. Token exp bounds the stream even without identity mapping; tokens without exp only use max_duration. Update the cookie on login AND renewal, and clear it on logout.
+Exact-path publish accepts POST; subscribe accepts GET. Use publish_portal: true for the portal; publish: true remains a compatible alias, while publish: topic means NATS. JWT requires exactly one of secret (HS256/384/512) or jwks_url (RS/ES). token_from selects header or cookie:name in order; tenant_claim requires subject_claim. Match issuer/audience to the issuer's contract. Token exp bounds the stream even without identity mapping; tokens without exp only use max_duration. Update the cookie on login AND renewal, and clear it on logout.
 
 A fixed subject is shared broadcast, not tenant isolation. Subscription templates allow only {auth.tenant} and {auth.subscriber}; publish additionally accepts {body.x}, {header.x}, {query.x}, requiring authorization for client-selected targets. Never expose an unauthenticated publishing endpoint. Identity/template values allow letters, digits, underscore and hyphen, at most 128 characters.
 
@@ -45,9 +72,15 @@ Each site is one YAML file, by default under `./sites`. LiteGate scans that dire
 
 ## 0. Unified site YAML (v2, default for new configurations)
 
+Add Authelia authorization beside `proxy` with `forward_auth: http://127.0.0.1:9091/api/authz/forward-auth`. The default build includes the pure Go plugin, supporting site/route shorthands, named middleware and snippets. See [Authelia / Forward Auth](../05-middleware/forward-auth.md).
+
+The `forward_auth` mapping accepts `address`, `uri`, `timeout` (default `5s`), `request_headers` (Cookie, Authorization, Accept by default) and `copy_headers` (Remote-User, Remote-Groups, Remote-Name, Remote-Email by default). Header lists accept YAML arrays or comma-separated strings for discovery labels. `max_response_body_size` defaults to `1048576` bytes and must be positive; `-1` is unsupported. Bodies are checked only for 2xx and allowed denial/redirect statuses: an oversized response returns 401; a read failure returns 503; neither grants access. Other statuses return 503 without reading a body. `forward_response_body: true` preserves denial/login-redirect bodies and Content-Type; the default false generates plain text. Only 2xx allows; 401/403 and validated 302/303/307/308 reach the client; other statuses become 503. Authorization always uses GET without the business request body. The new options also accept numeric/boolean strings from labels, ignoring surrounding whitespace and accepting case-insensitive true/false; this does not imply support for every Traefik ForwardAuth option.
+
 Create new sites as `.yaml` with a top-level `site:`. Users no longer need to choose Lite or standard mode. `version: 2` is optional: `site` identifies v2, `domain` identifies legacy standard YAML, and legacy `.lite.yaml` domain mappings remain supported. All documents in a file must use the same format. Existing files require no migration.
 
 AI tools should generate v2 for new sites and preserve the format when editing existing files. `litegate -t -config config.yaml` checks all three formats through the common Loader. v2 defaults `https` to false; explicit true or false takes precedence. Creation tools preserve their previous HTTPS choices.
+
+To unify existing configurations, preview with `litegate config migrate --config config.yaml`, then add `--write` to back up and apply. Local files and Consul/LiteMesh KV are supported; see [Configuration migration](config-migration.md).
 
 ```yaml
 site: api.example.com
@@ -69,9 +102,9 @@ spa: ./dist
 
 - Use `serve: ./public` for static files and `spa: ./dist` for an SPA. Single-action shorthands include `respond: ok` and `redirect: https://example.com`.
 - Proxy scalars/lists always contain addresses; commas separate multiple addresses. Reference a defined local Service using `service: orders` or `proxy: {service: orders}`. Advanced discovery/connection settings can retain internal fields under `action`; a discovery name is not a proxy address.
-- Use `routes` with `match` for exact paths and method/header/query/rule combinations. Path-key routes cannot also specify match. Advanced action fields remain available under `action`.
+- Path keys match prefixes by default (`~/path` is case-insensitive), and `=/path` matches an exact path; a path key's value can be a single route, a proxy address string, or a route list, and may include `match` with extra `method`/`header`/`query`/`rule` conditions (`query` supports `*` wildcards and a leading `~` for case-insensitive matching). Use `routes` for cross-path combinations; advanced action fields remain available under `action`.
 - `use` references defined middleware. Site request_headers apply only to proxies; response_headers apply to every action. Route header values override site values.
-- With child routes, put root authentication/rate limiting in an explicit `/` route; use site use for middleware covering all routes. Boolean true and string "true" strip_prefix both require prefix matching.
+- Site authentication/rate limiting supplies defaults to all routes; use an explicit `/` route to govern only the fallback. Site use binds middleware across routes. Boolean true and string "true" strip_prefix both require prefix matching.
 - MCP enable_jwt/apikey/oidc_for_site tools support single-document v2 and legacy standard sites. v2 edits proxy route AST nodes while retaining comments and shorthand; repeated calls do not duplicate bindings. JWT/API Key update same-name definitions and reject type conflicts; OIDC updates route remote_auth. Static/SPA routes receive no new authentication. Use full YAML editing, validation and saving for legacy Lite or multi-document files.
 
 All examples below use v2; routes and action remain supported for advanced configurations.
@@ -114,6 +147,17 @@ spa: ./www
 
 API requests preserve their paths when forwarded; other paths use the SPA. Ordinary `/api` keys also support this shorthand. Use a mapping with `proxy` when adding route options such as `strip_prefix: true`.
 
+`=/path` matches an exact path, and a path key can also hold a list of routes to split traffic by extra conditions; on the same path and priority, conditional routes are automatically ordered before the unconditional fallback. `rewrite: /new_path` is a static path replacement shorthand (no regex or variable expansion, preserving the original query string):
+
+```yaml
+site: example.com
+=/oauthcallback:
+  - match: {query: {state: "~new_*"}}
+    rewrite: /new_oauthcallback
+    proxy: new-oauth-service:8080
+  - proxy: old-oauth-service:8080
+```
+
 `file_server` aliases `serve`, accepting a directory string or an object, including under path keys and routes lists. Specify the directory explicitly. Do not combine file_server, serve, spa, or other terminal actions on the same route. Keep using spa for Vue/React SPA shorthand. Generic `action: {type: file_server, root: ./public}` also compiles to serve.
 
 ```yaml
@@ -127,6 +171,27 @@ file_server: {root: ./www, index: index.html}
 /api:
   proxy: localhost:9001
 ```
+
+### HSTS (browser-enforced HTTPS)
+
+HSTS is disabled by default. Configure a host-wide policy at site level:
+
+```yaml
+site: app.example.com
+https: true
+hsts:
+  max_age: 31536000
+  include_subdomains: false
+  preload: false
+proxy: localhost:8080
+```
+
+- `max_age` is required and must be a non-negative integer in seconds. `include_subdomains` and `preload` default to `false`.
+- The policy is applied when final response headers are committed, including normal responses, authentication failures, ingress IP denials, fallback 404s and custom error pages. It overrides route and upstream HSTS headers with a single value. Requests without a matching site or on an entrypoint not exposed by that site do not receive its policy.
+- Injection applies only to TLS requests, or requests from a trusted direct proxy with exactly one `X-Forwarded-Proto: https` value. Plain HTTP does not receive an injected header; existing manual and upstream headers retain their ordinary behavior. The `https: true` redirect and HSTS are independent settings.
+- `hsts` is site-only: browser HSTS policy cannot be scoped to URL paths. Without `hsts`, existing `response_headers` behavior is unchanged. An explicit static-site policy takes precedence when merging with service discovery.
+- Enable `include_subdomains` only when all subdomains support HTTPS. `preload: true` requires `include_subdomains: true` and `max_age >= 31536000`. It only adds the header directive; it neither submits the domain to browser preload lists nor guarantees all preload requirements are met.
+- To withdraw a policy, first serve `hsts: {max_age: 0}` over HTTPS so clients can expire their cached policy. Removing configuration alone does not clear browser state. Preload-list removal is a separate process.
 
 ### PHP websites (WordPress / Laravel)
 
@@ -155,7 +220,7 @@ Keep `deny_scripts` in production WordPress configurations. High-concurrency dep
 
 Common PHP source backup suffixes return 404, case-insensitively: `.php~`, `.php.bak`, `.php.old`, `.php.orig`, `.php.backup`, `.php.save`, `.php.swp`, `.php.swo`, `.php.tmp`. Hidden files remain blocked by static serving rules. Ordinary static resources containing `.php`, such as `prism.php.min.js` and `syntax.php.css`, remain accessible. These rules do not detect every possible backup name; keep other backups outside the website root.
 
-Use `php` at site level, under a path key, or in `routes`. Each route accepts one terminal action. Set `strip_prefix: true` explicitly to remove a mounting prefix; the application must also support that deployment prefix. With child routes, put root governance such as compression on an explicit `/` route.
+Use `php` at site level, under a path key, or in `routes`. Each route accepts one terminal action. Set `strip_prefix: true` explicitly to remove a mounting prefix; the application must also support that deployment prefix. Site governance such as compression supplies defaults to all routes; place it in an explicit `/` route only when it should affect the fallback alone.
 
 **Disable script execution in uploads**: set `deny_scripts: [/wp-content/uploads]` under `php`. No directories are denied by default. Configured directories reject PHP scripts, PATH_INFO and PHP directory indexes with 403 while allowing static resources. Entries start with `/`, are relative to `root`, and match case-insensitively on directory boundaries; `/wp-content/uploads-extra` remains accessible. Checks happen after stripping a mounting prefix and also cover resolved in-root symlink targets and scripts selected by custom `try_files`.
 
@@ -181,10 +246,10 @@ Fragments accept governance fields such as cors, auth, compress, strip_prefix, u
 
 Merge rules:
 
-- Repeated ordinary governance fields are errors even when equal. No deep merging of auth/cors objects or silent local overrides.
+- Local ordinary governance fields override imported defaults. Objects such as auth/cors are replaced as a whole, without deep merging. Same-layer and sibling-import conflicts remain errors.
 - request_headers / response_headers merge by case-insensitive header name. Local values win; conflicting headers from sibling imported fragments are errors.
 - use references at one import location merge in declaration order and deduplicate. Existing site/route inheritance and duplicate-binding validation still apply.
-- With child routes, imported root governance such as cors/auth belongs in an explicit `/` route. Site-level use and response headers retain inheritance.
+- Site-imported governance such as cors/auth supplies defaults to all routes. Put it in an explicit `/` route to govern only the fallback. Site-level use and response headers retain inheritance.
 
 Source files retain snippets/import and comments; runtime compilation uses independent expanded nodes. Errors preserve definition locations; compile diagnostics also identify the snippet and import location. Unused definitions are checked for fields, types, references, and cycles; business semantics are validated on effective routes. Loader exposes `ExpandSiteV2Document` for effective AST inspection.
 
@@ -211,28 +276,28 @@ snippets:
 
 ### v2 backends and transports
 
-`proxy` objects and named `services` accept `to`, `servers`, `discovery`, `resolver`, `timeout`, `retry`, `lb` / `loadbalancer`, `health` / `healthcheck`, and `circuitbreaker`. `servers` aliases `to`; using both is an error. Static addresses and discovery are mutually exclusive. Use `service` for a named reference.
+`proxy` objects and named `services` accept `to`, `servers`, `discovery`, `resolver`, `timeout`, `retry`, `lb` / `load_balancer`, `health` / `health_check`, and `circuit_breaker`. `servers` aliases `to`; using both is an error. Static addresses and discovery are mutually exclusive. Use `service` for a named reference.
 
-`retry: 2` means `retry: {attempts: 2}`; `health: /health` means `healthcheck: {path: /health}`; `lb: least_conn` means `loadbalancer: {strategy: least_conn}`; `discovery: orders` means `discovery: {name: orders}`. Do not combine health/healthcheck or lb/loadbalancer. Apart from these aliases, object fields retain the service-label hierarchy.
+`retry: 2` means `retry: {attempts: 2}`; `health: /health` means `health_check: {path: /health}`; `load_balancer: {strategy: least_conn}` means `load_balancer: {strategy: least_conn}`; `discovery: orders` means `discovery: {name: orders}`. Do not combine health/health_check or lb/load_balancer. Apart from these aliases, object fields retain the service-label hierarchy.
 
-Define top-level `transports` and reference them through backend `loadbalancer.serverstransport`. Backend `transport` is unsupported.
+Define top-level `transports` and reference them through backend `load_balancer.servers_transport`. Backend `transport` is unsupported.
 
 ```yaml
 site: shop.example.com
 transports:
   mesh:
-    tls: {enabled: true, insecureskipverify: false}
+    tls: {enabled: true, insecure_skip_verify: false}
 services:
   orders:
     to: ['https://127.0.0.1:8080']
     timeout: 500ms
     retry: 2
     health: /health
-    loadbalancer: {strategy: least_conn, serverstransport: mesh}
+    lb: {strategy: least_conn, servers_transport: mesh}
 /orders:
   service: orders
 /api:
-  proxy: {to: 'localhost:8080', timeout: 2s, retry: 2, lb: least_conn, health: /health}
+  proxy: {to: 'localhost:8080', timeout: 2s, retry: 2, lb: {strategy: least_conn}, health: /health}
 ```
 
 ### Legacy fields versus v2
@@ -287,6 +352,8 @@ routes:
     proxy: ["127.0.0.1:8080"]
 ```
 
+Named `strip_prefix` middleware and proxy `strip_prefix` generate `X-Forwarded-Prefix` when a prefix is actually removed. Successive removals append comma-separated prefixes. Untrusted client values are removed; values from configured trusted proxies may be preserved. Existing handling of the remaining encoded path and query is unchanged. By default, removal respects path-segment boundaries: `/api` does not strip the start of `/api-v2`, and a root prefix `/` is a no-op with no prefix header. Named middleware additionally accepts `config.match_mode: raw`: `/api` strips `/api-v2` to `/-v2`, and `/` records a prefix header. Traefik label translation selects this mode automatically; proxy action `strip_prefix` retains segment matching. No extra prefix header rule is needed.
+
 `connect_override` supports zero-downtime migration of an existing Cloud Site to LiteGate Connect. It must name a configured `connect.server.peers` entry and is valid only for an exact DNS hostname. The local route remains active until that peer registers the same hostname; after takeover, an offline peer remains fail-closed and does not fall back to the local upstream.
 
 Field reference:
@@ -299,6 +366,7 @@ Field reference:
 | `https` | bool | Optional. Redirect HTTP to HTTPS automatically |
 | `description` | string | Optional. Site description |
 | `disable_trace_id` | bool | Optional. Suppress the `X-Trace-Id` response header |
+| `allow_tag_override` | bool | Optional, default `false`. Lets service tags take over paths this site declares; enable only when everything that may register a service is trusted |
 | `tls` | object | Optional. Custom (purchased) TLS certificate configuration |
 | `tls.enabled` | bool | Required when using a custom certificate. Enables this site's own TLS certificate |
 | `tls.cert_file` | string | Required when using a custom certificate. Path to the certificate file (e.g. `./certs/example.crt`) |
@@ -531,13 +599,17 @@ Field reference:
 | `retry_on_status` | int[] | Optional. Upstream status codes that trigger failover and retry (e.g. `[502, 503, 504]`) |
 | `retry_methods` | string[] | Optional. HTTP methods allowed to retry (e.g. `["GET", "HEAD"]`; idempotent methods only by default) |
 | `passive_failure_status` | int[] | Optional. Status codes counted against passive health and outlier ejection (e.g. `[500, 502, 503, 504]`) |
-| `xff_mode` | string | Optional. X-Forwarded-For handling: `transparent` (pass through untouched) or `boundary` (sanitize at the boundary) |
+| `passive_health` | object | Optional. Overrides the global `passive_health`: `consecutive_failures`, `base_ejection_time`, `max_ejection_time`, `ejection_reset_time`, plus `unhealthy_latency` (a response whose headers take longer counts as a failure). Omitted fields inherit the global values; when routes share a backend, the route recording the failure decides |
+| `xff_mode` | string | Optional. X-Forwarded-For handling: `boundary` (default, replaces XFF from untrusted peers) or `transparent` (explicitly keeps the incoming chain and appends the direct peer) |
 | `disable_chunked` | bool | Disable chunked transfer; buffers the body to compute its length and returns 413 above 2 MiB |
 | `lb_policy` | string | Load-balancing policy: `round_robin`, `ip_hash`, `weighted` / `weighted_round_robin` (aliases for smooth weighted round robin), `p2c` (power-of-two-choices over in-flight requests and latency), `least_conn` (fewest in-flight requests, uniform random selection among ties), `cookie` (session affinity) |
 | `prefer_h2` | bool | Prefer HTTP/2 |
 | `upstream_client` | string | Follows the global `http.upstream_client` (default `fast`: synchronous pool for plaintext HTTP/1.1 upstreams, standard client for the rest); `standard` turns it off; a route-level `fast` is strict. See below |
 | `mtls` | bool | Enable mTLS |
 | `flush_interval` | int | Flush interval; `-1` flushes immediately |
+| `stream_timeout` | int | Optional. Maximum lifetime of an upgraded (WebSocket etc.) connection, in seconds; accepts `1h`. Default 0 = no limit |
+| `stream_idle_timeout` | int | Optional. Closes an upgraded connection after this long without data in either direction, in seconds; accepts `5m`. Default 0 = no limit |
+| `replay_chunked_body` | bool | Optional. Buffers small request bodies of unknown length (chunked, or HTTP/2 and HTTP/3 without Content-Length) so retries, mirroring and `handle_response` can replay them. The limit follows `retry_max_body_bytes` (default under 1 MiB); larger bodies still stream but are not replayed. gRPC, upgrades and requests with trailers are never buffered. Default off |
 | `gray_weight` | int | Optional. Share of traffic for this canary route (0 - 100) |
 | `log_level` | string | Optional. Per-route access-log level override (`none` / `error` / `warn` / `info` / `debug`); applies to every action type |
 | `enable_tracing` | bool | Optional. Always sample and export this route's edge span (ignores `sample_ratio`); requires global `tracing.enabled` |
@@ -590,11 +662,32 @@ Proxy response invalidation: successful upstream 2xx writes can use `on_success.
 
 ---
 
+### Request rewriting
+
+The matched route applies request rewriting before security middleware and action execution. Operations run in this order: strip prefix, strip suffix, apply the primary path rule or static path, apply each rule in `path_steps`, edit the query, then change the method. Strip values are decoded text. Prefixes start with `/` and match whole path segments. Suffixes also accept file extensions such as `.html`. A `path_steps` target can be a fragment such as `v2` or an empty string to delete the match. A primary `path` pattern miss skips the entire rewrite. A `path_steps` pattern miss skips that step and processing continues.
+
+Patterns use Go regular expressions on the decoded path. Targets support captures such as `$1` and request variables such as `{header.X-Tenant}` and `{query.id}`. Copied captures retain their original URL encoding, including `%2F`. A variable value is escaped as path-segment data. Dot segments and empty variable-only segments produce HTTP 400. Query templates use decoded captures from the first match of the primary path rule.
+
+`method` accepts `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`. Changing the method to `GET` or `HEAD` drops the request body and its content and framing headers.
+
+```yaml
+rewrite:
+  method: GET
+  strip_prefix: /api
+  strip_suffix: /legacy
+  path:
+    pattern: '^(/.*)$'
+    target: '/tenants/{header.X-Tenant}$1'
+  path_steps:
+    - pattern: '^/tenants/'
+      target: '/projects/'
+```
+
 ### Running old and new services side by side (MCP/AI must follow this)
 
-`rewrite` is not Nginx's `rewrite ... last`: it only changes the path sent upstream on the route that already matched. It does not re-match other routes and cannot switch the upstream.
+Route selection uses the original request. `rewrite` updates the request within the matched route.
 
-When the user asks to "keep the old service running and move some traffic to a new one by query or header", the AI must generate two proxy routes: a high-priority conditional route pointing at the new service, and a low-priority catch-all keeping the old one. Do not claim that a rewrite will jump to another route.
+When the user asks to "keep the old service running and move some traffic to a new one by query or header", the AI must generate two proxy routes: a high-priority conditional route pointing at the new service, and a low-priority catch-all keeping the old one (or use the `=/oauthcallback` route-list shorthand, where conditional routes automatically precede the unconditional fallback at equal priority). Do not claim that a rewrite will jump to another route.
 
 ```yaml
 site: example.com
@@ -949,7 +1042,7 @@ auth:
   type: basic
   realm: "LiteGate"
   users:
-    admin: "<sha256>"
+    admin: "<bcrypt>"  # Generate a bcrypt hash with litegate -hash for Basic or SSO
   permissions:
     admin: "rw"
   secret: ""
@@ -1033,7 +1126,7 @@ Old ids.enabled, url, sign_method, static_secret, lookup and session parameters 
 - `Header("Key")` or `Header("Key", "Value")`: header presence or value match.
 - `HeaderRegexp("Key", "Pattern")`: header regular expression match.
 - `Query("Key")` or `Query("Key", "Value")`: query parameter presence or value match.
-- `QueryRegex("Key", "Pattern")`: query parameter regular expression match.
+- `QueryRegex("Key", "Pattern")` / `QueryRegexp("Key", "Pattern")`: query parameter regular expression match (the latter is a Traefik-style alias); missing or duplicate parameters do not match.
 - `Cookie("Name")` or `Cookie("Name", "Value")`: cookie presence or value match.
 - `CookieRegex("Name", "Pattern")`: cookie regular expression match.
 - `CookiePrefix("Name", "Prefix")` / `CookieSuffix("Name", "Suffix")`: cookie prefix/suffix match (`CookieIPrefix`/`CookieISuffix` match case-insensitively).
@@ -1208,3 +1301,169 @@ litegate.http.services.orders.circuitbreaker.failureratio=0.5
 ```
 
 For MCP generation, read `get_config_guide(topic="traffic")`, then run `preview_service_tags`: errors must be fixed; review warnings before applying. For YAML, run `validate_site_config` before `save_site_config`.
+
+## Mixed static and backend routes
+
+`serve.fallback` references a named internal route in the same site, optionally prefixed with `@`. Declare the target with `internal: true` and a `proxy` or `service` action. Internal routes do not participate in external path matching and cannot have `match` conditions.
+
+```yaml
+site: example.com
+routes:
+  - name: backend
+    internal: true
+    proxy: http://127.0.0.1:8080
+  - match: /
+    serve:
+      root: ./public
+      fallback: '@backend'
+```
+
+GET/HEAD serve local files or directory indexes first. Missing files and directories without an index dispatch to the backend. Other methods, including POST and OPTIONS, dispatch directly. Fallback forwards the request after the source route's rewrites; it does not restore the original path or query. Source `rewrite` changes to the path and query reach the backend: rewriting `/old/x` to `/new/x` makes the backend receive `/new/x`. Method and body follow the source route's `rewrite.method` policy. The action-level `strip_prefix` only affects local file mapping. The target may explicitly configure its own rewrites and runs its complete middleware pipeline, including authentication and access restrictions.
+
+Backend responses use the target route's `error_pages` policy: omission uses the site mapping, an explicit list replaces it, and `[]` disables replacement. The source serve route's override does not carry over to the target.
+
+
+Permission errors, hidden files and symlinks escaping the root do not trigger fallback. Directories with an index retain trailing-slash redirects. Missing favicons also dispatch to the backend. Fallback requires a local directory and cannot be combined with `spa`, `try_files`, `browse`, `file`, Markdown, KV, storage plugins or `not_found_file`. Use the existing `try_files` option for URI-based internal redirects.
+
+## Status-based JSON and text error responses
+
+Global, site, and route configurations accept `error_pages`. Each entry requires a `status` list and one of `template`, `body`, or `route`. Site and route entries can dispatch to a named internal route in the same site with `route: '@fallback'`. The target runs its action and middleware, chooses the final response status, and receives a GET or HEAD request without the original body. Error dispatch runs once. A target template action can read `.RouteError.Status`, `.RouteError.StatusText`, `.RouteError.Message`, and `.RouteError.Route`.
+
+Entries are evaluated in order. Put entries with a request `match` before the unconditional entry for the same status. Use a rule expression or, in Site V2, a named matcher such as `match: '@api'`. Site rules take precedence over global rules. An explicit route list replaces the inherited rules and `[]` disables interception. Global body and template rules can also cover early router rejections. Internal error dispatch requires an accepted site.
+
+Body and template replacements preserve the original status. A body is literal and defaults to `text/plain; charset=utf-8`. A template defaults to HTML. For JSON, specify `content_type: application/json` and use expressions such as `{{ json .RequestID }}` and `{{ json .Path }}` to encode string fields. `.Status` and `.TraceID` are also available. Template files are read and compiled when their configuration is loaded. Reload the configuration to apply file edits.
+
+```yaml
+site: example.com
+error_pages:
+  - status: [502, 503, 504]
+    body: '{"code":503,"message":"Maintenance"}'
+    content_type: application/json
+routes:
+  - match: /api
+    error_pages: []
+    proxy: http://127.0.0.1:8080
+  - match: /
+    proxy: http://127.0.0.1:8080
+```
+
+An omitted route setting uses the site mapping. An explicit list replaces the entire mapping; `[]` disables replacement for that route. Configured mappings can replace matching upstream HTTP errors and gateway-generated errors without a separate interception switch. `on_error` remains an action-execution failure fallback, rather than a hook for every upstream error status.
+
+HTML templates retain their HTML/plain-request filtering and HTMX bypass. Explicit bodies also apply to JSON/API and HTMX requests. WebSocket upgrades, SSE and committed responses bypass replacement. Replacements remove stale length, encoding and resource validators, set `Cache-Control: no-store`, and omit the body for HEAD. Global 404 mappings also support bodies, for unknown sites or requests without a site-specific 404 mapping.
+
+## Matching file extensions
+
+`match.ext` accepts one extension or a non-empty list, such as `js` or `[js, css, .png]`. Entries combine with OR and other conditions with AND. Named matchers and additional conditions on path-key routes are supported. It tests the final extension of the decoded URL path, ignoring case and an optional leading dot. Query parameters, filesystem contents and response types are not inspected. Directory paths such as `/app.js/` do not match. Use existing `path` wildcards or `rule` for compound suffixes such as `tar.gz`.
+
+```yaml
+site: static.example.com
+routes:
+  - match: {ext: [js, css, png]}
+    response_headers: {Cache-Control: 'public, max-age=3600'}
+    serve: ./public
+serve: ./public
+```
+
+Extensions cannot contain paths, wildcards or regular expressions. They are routing conditions; cache policies still depend on resource versioning and the actual action. Use `PathRegexp` for complex paths and `$1` in `rewrite.path.pattern/target` for rewrite captures. Route matcher captures are not automatically exported to actions.
+
+## Client IP conditions
+
+`match.client_ip` accepts an IPv4/IPv6 address, CIDR, or non-empty list. Entries use OR; other conditions use AND. Named matchers and additional conditions on path-key routes are supported. Invalid addresses and empty lists fail loading; ranges are canonicalized, sorted and deduplicated.
+
+<!-- case: client-ip-office -->
+```yaml
+site: example.com
+matchers:
+  office: {client_ip: [10.0.0.0/8, '2001:db8::/32']}
+routes:
+  - match: ['@office', {prefix: /api}]
+    proxy: localhost:8081
+proxy: localhost:8080
+```
+
+The semantics match `ClientIP()`: use the client identity resolved at ingress under the trusted-proxy policy, or the immediate peer when ingress information is absent. Forwarding headers supplied by clients are not trusted directly. This is not an alias for a peer-only `remote_ip` condition. MCP `lookup_route` accepts `client_ip` when simulating requests.
+
+An IP mismatch may fall through to another route. To restrict access, configure an explicit deny fallback or existing access controls.
+
+## Default request and response headers
+
+`request_headers` and `response_headers` accept `"?Header-Name": value`: set the default only when the field is absent. An existing empty value counts as present, and field names ignore case. Response defaults are evaluated when final headers commit, preserving upstream values without applying early to informational responses such as 100/103.
+
+```yaml
+site: example.com
+request_headers:
+  "?X-Environment": production
+response_headers:
+  "?Cache-Control": public, max-age=300
+  "?X-Frame-Options": SAMEORIGIN
+proxy: localhost:8080
+```
+
+Conflicting `Name`, `?Name` and `-Name` operations within one mapping are rejected. Routes override site settings by the underlying field name, including delete and default operations; local snippet overrides follow the same rule. Named headers middleware also accepts `request.?Name` and `response.?Name`. Response operations commit from inner to outer through the existing middleware chain; operations across separate middleware instances retain that order.
+
+## HTTP health-check assertions
+
+Service `healthcheck.status` specifies an exact expected HTTP status. `healthcheck.body` specifies a required literal substring, not a regular expression. If both are configured, both must match. An omitted status preserves the existing 200–399 success range. An omitted or empty body disables body checking.
+
+```yaml
+site: example.com
+services:
+  app:
+    to: localhost:8080
+    healthcheck:
+      path: /healthz
+      interval: 10s
+      timeout: 2s
+      status: 200
+      body: '"status":"UP"'
+service: app
+```
+
+Assertions apply only to HTTP/HTTPS probes; TCP/gRPC configurations are rejected. Assertions do not implicitly enable a disabled probe: existing path/enabled rules still apply. Responses are limited to 64 KiB; read errors, oversized bodies and timeouts fail the probe. The timeout covers headers and body reads. Redirects retain existing client behavior; assertions test the final response. Different assertion policies use separate health state and retain existing success/failure thresholds. Service tags also support `healthcheck.status` and `healthcheck.body`; generic proxy actions use `health_check.status/body`.
+
+HTTP/HTTPS probes also accept `method` (default GET, e.g. `HEAD`) and `headers` (sent with every probe, at most 32; `Host` sets the probe authority). Service tags use `healthcheck.method` and `healthcheck.headers.<Name>`. Each target waits the configured `interval` plus or minus 10%, so many targets do not probe in lockstep.
+
+
+## Proxy response processing: header replacements and internal routes
+
+`response_header_replacements` and `handle_response` are site proxy route options (also supported with `service`), rather than global config.yaml fields. Through MCP, validate complete YAML with `validate_site_config`, then save it with `save_site_config`. Shortcut creation tools need no new required arguments.
+
+`litegate -example` generates `05_response_processing.yaml`. See [proxy response processing](../04-actions/proxy.md) for execution order, caching, request replay limits and placeholders. A match aborts the source proxy cache fill; existing cache hits can still occur before upstream authorization, so disable caching for authenticated downloads or isolate identities correctly. Any buffering here is for request replay, rather than the upstream response body.
+
+Header replacements run in declaration order on each value separately, preserving multiple Set-Cookie values. `search` must be a nonempty valid regular expression.
+
+`handle_response` uses the first rule that matches the original upstream status and headers. The `status` list accepts exact codes and classes such as `[201, 4xx]`, with any entry sufficient for a match. All configured headers must match, and any value of a multi-valued header can satisfy its condition. Use `*` for presence, `text/html*` for a wildcard, `regex:` for a regular expression, or `literal:` for an exact string containing special syntax.
+
+With `route`, the target must be a named `internal: true` route without match conditions. Its optional `rewrite` accepts `{resp.status_code}`, `{resp.status_text}`, and `{resp.header.Header-Name}`. The result must be a local absolute path. These variables also work in the target's respond body and header configuration. Templates can read `.UpstreamResponse.Status`, `.UpstreamResponse.StatusText`, and `.UpstreamResponse.Header`. To forward selected upstream headers, set `copy_headers: [Content-Disposition, X-Request-ID]`. The target may override the copied values. Hop-by-hop headers, Content-Length, and Content-Encoding are skipped. Optional `method` accepts GET or HEAD, and an original HEAD remains HEAD. Dispatch is limited to eight hops.
+
+Omit `route` and set `replace_status`, `response_headers`, or both to stream the upstream body with the modified response. The conditional headers support the same operations as `res_headers` and can reference the original `{resp.*}` values. A matching rule aborts the source route's proxy cache fill in either mode.
+
+For each proxy attempt, `host`, `request_headers`, and `upstream_rewrite` can reference the selected endpoint through `{upstream.hostport}`, `{upstream.host}`, `{upstream.port}`, `{upstream.address}`, `{upstream.scheme}`, `{upstream.id}`, and `{upstream.meta.KEY}`. `hostport` is the URL authority, `port` includes the protocol's default when available, and `address` is the endpoint's network address. For example, `host: '{upstream.hostport}'` sends each HTTPS origin its own HTTP Host, while TLS uses the endpoint's identity. `request_headers.Host` also sets the outbound authority. `upstream_rewrite` replaces the outbound path with a local absolute path and preserves the query unless the rewrite contains `?`. For example, `upstream_rewrite: '/objects/{upstream.id}?source={upstream.host}'` replaces both path and query.
+
+In `upstream_rewrite`, path placeholders such as `{path}` and `{original_path}` preserve the existing path encoding. Other variables in the path are escaped as path components, and variables in the query are escaped as query values. A rewrite with a dot segment or an empty path segment produced by a variable returns HTTP 400.
+
+In this download example the upstream must authorize access first. Keep the private directory accessible only through the internal route.
+
+```yaml
+# Example 5: Authorized downloads routed from an upstream response
+# The backend must authorize the request before returning X-Accel-Redirect.
+# Its value must be a local absolute path, e.g. /report.pdf.
+site: "downloads.example.com"
+https: false
+routes:
+  - name: private-files
+    internal: true
+    serve:
+      root: "./private"
+  - match: /
+    proxy: "127.0.0.1:8080"
+    response_header_replacements:
+      - header: Set-Cookie
+        search: '(?i)(;\s*Domain=)backend\.example\.com'
+        replace: '${1}downloads.example.com'
+    handle_response:
+      - headers: {X-Accel-Redirect: '*'}
+        route: '@private-files'
+        rewrite: '{resp.header.X-Accel-Redirect}'
+        method: GET
+```

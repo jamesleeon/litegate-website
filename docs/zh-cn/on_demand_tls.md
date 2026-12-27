@@ -35,6 +35,8 @@ auto_cert:
     saas_template_site: "template.mysaas.com"
 ```
 
+两个限额均未设置时，新的动态签发默认每小时 5 张、每天 20 张。将 `max_certs_per_hour` 或 `max_certs_per_day` 设置为正数即可使用自定义限额。复用已存储证书不会消耗配额。
+
 ### 参数详解
 - **`ask`**: LiteGate 会向此 URL 发送 GET 请求，带上 `domain` 参数。例如：`https://api.mysaas.com/v1/verify-domain?domain=customer1.com`。
 - **`saas_template_site`**: 这是你在 LiteGate 中预先定义好的一个站点的 `site`（即 Loader 索引站点的 key）。所有通过验证的动态域名都会复用这个站点的后端配置。
@@ -112,10 +114,26 @@ func main() {
 
 精确匹配的已配置 HTTPS 站点可直接授权，不会每次调用 ask。动态 SaaS 域名先经过 allowed_patterns（如果配置），再检查 Litemesh KV，最后回退到 ask；有效 KV 记录可绕过 ask。因此若要求全部动态域名由 ask 决定，请省略 kv_prefix。成功授权缓存约 10 分钟；解绑不会立即撤销已签发的证书或缓存，ask 也不是每个 HTTP 请求的业务访问控制。
 
+拒绝结果也会短暂缓存，防止扫描器反复用同一 SNI 握手，把每次握手都变成 KV 查询或 ask 请求：
+
+- ask 明确拒绝（`authorized: false`、403 等 4xx）或 KV 无记录：同一域名 1 分钟内不再询问。
+- ask 不可用（网络错误、超时、5xx、429、非法 JSON）或 KV 查询出错：缓存 10 秒。
+- 同时进行的 ask 请求最多 16 个，超出时直接拒绝本次握手、不排队也不缓存，客户端重试即可。
+- 站点变更会清除该域名的拒绝缓存。租户刚绑定的域名如果在绑定前被访问过，最多 1 分钟后生效。
+
+ask 请求共用一个连接池（复用 keep-alive 连接），`ask_ca` 文件变化后自动重建。
+
+握手阶段还有一道只读、不碰网络的资格检查，在进入按需签发流程之前就拦掉两类请求，连拒绝缓存和 ask 都不会触及：
+
+- **未配置的 IP 一律拒绝**。IP 只有明确配置成证书组、公网 HTTPS 站点或启用 autocert 的 stream 才会签发；扫描器不带 SNI 直连网关 443（SNI 为空时网关取自己被连上的本机地址）就命中这里，直接断开握手。
+- **on_demand 关闭时，未知域名直接拒绝**，不进按需流程。
+
+被策略拒绝的握手只记 Debug 日志，计数见指标 `litegate_cert_on_demand_denied_total{reason}`，reason 取值：`not_eligible`（未开启 on_demand，或 IP 未明确配置为证书身份）、`pattern`（不匹配 allowed_patterns）、`denied`、`lookup_error`、`ask_busy`、`cached`。
+
 ## 4. 最佳实践与注意事项
 
 1.  **安全性**: 
-    - **域名校验**: LiteGate 内置了严格的 SNI 校验和 IDNA 规范化，会自动拒绝 IP 地址或非法字符。
+    - **域名校验**: LiteGate 内置了严格的 SNI 校验和 IDNA 规范化，会自动拒绝非法字符。IP 只有明确配置为证书身份（证书组、站点或 stream）才会签发，ask 和 allowed_patterns 都不能放行 IP。
     - **鉴权接口**: 务必启用 `ask` 接口并严格校验。LiteGate 不再支持非 JSON 的 200 OK 回退，确保安全性。
 2.  **生命周期**: 
     - **缓存**: 鉴权结果会在内存中短期缓存（默认 10 分钟），到期后会重新询问 `ask` 接口。

@@ -28,7 +28,7 @@ TLS ClientHello（读取 SNI，不消耗原始字节）
 UDP/443 ───────────────────► HTTP/3（独立的 UDP Listener，不参与 TCP SNI 分流）
 ```
 
-`websecure` 启动时始终带有一个空的 SNI Mux。没有 L4 路由时走快速路径，连接直接进入 HTTPS；加入第一条路由不需要重建公网 Listener。命中 L4 路由后，LiteGate 会把检查 ClientHello 时读取的字节重新放回连接，因此后续 Stream 或上游仍能收到完整数据。
+没有 L4 路由、未启用 Connect 路由，且两项检查策略均为默认值 `http` 时，连接直接进入 HTTPS。只要 `on_no_sni` 或 `on_non_tls` 设为 `reject`，移除最后一条路由后仍会检查新连接。加入第一条路由无需重建公网监听器。命中 L4 路由后，LiteGate 会回放检查时读取的字节，因此 Stream 或上游仍能收到完整的 ClientHello。
 
 ## 2. 快速开始：LiteGate 终止 TLS，转发到 Unix Socket
 

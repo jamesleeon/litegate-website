@@ -1,6 +1,6 @@
 # OpenAPI MD5 IDS Provider 配置与协议
 
-`openapi-md5` 是默认 LiteGate 二进制内置注册的 IDS Provider，与 NATS 一样通过默认入口空导入。只有路由绑定后才参与请求验证。它读取原始 Body 完成 MD5 验签；成功返回 `ActionForward`，不设置 `Discovery`，继续执行路由动作。
+`openapi-md5` 是可选的兼容 IDS Provider，默认构建不包含它。需要时显式执行 `go build -tags openapi_md5 ./cmd/litegate`。编译启用后，只有路由绑定才参与请求验证。它读取原始 Body 完成 MD5 验签；成功返回 `ActionForward`，不设置 `Discovery`，继续执行路由动作。
 
 > MD5 仅用于兼容已有客户端。新协议应优先使用 HMAC-SHA256。
 
@@ -157,6 +157,6 @@ client := apiclient.NewClient(
 resp, err := client.PostJSON("/openapi/orders", []byte(`{"sku":"A-1"}`))
 ```
 
-实现位于 `internal/plugins/openapi_md5/provider.go`，通过 `cmd/litegate/plugins.go` 默认注册。重新编译网关后，可用 `litegate plugins inspect ids/openapi-md5` 查询。开发契约见 [IDS Provider 指南](ids-provider-plugin-guide.md)。
+实现位于 `internal/plugins/openapi_md5/provider.go`，通过 `cmd/litegate/plugins_openapi_md5.go` 在构建标签 `openapi_md5` 启用时注册。重新编译网关后，可用 `litegate plugins inspect ids/openapi-md5` 查询。开发契约见 [IDS Provider 指南](ids-provider-plugin-guide.md)。
 
 MD5 协议不包含 Host、路径或 Query，时间戳窗口也不是一次性防重放机制；复用密钥的接口具有相同签名边界，客户端协议扩展需双方同时修改。

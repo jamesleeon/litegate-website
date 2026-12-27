@@ -88,7 +88,7 @@ Every connection begins with a ready event containing resync_required=true. Refr
 
 Tokens are bound to the subscriber, tenant, stream and subject; they expire after twice ack_wait. ACK can reach another gateway. Each consumer allows one unacknowledged message; processing should finish within ack_wait. Last-Event-ID represents reception and is intentionally not trusted as processing progress. Invalid UTF-8, oversized data or frames exceeding the buffer are terminated for this consumer (TERM); delivery-warning reports the skipped event and the connection continues. LimitsPolicy retains original messages for other consumers and inspection. litegate_nats_terminated_events_total and logs identify stream, durable, sequence and reason. Dead-letter forwarding is not automatic. Online core subscribe instead discards invalid messages.
 
-Go clients can use pkg/eventclient.Client with Resync and Handle callbacks; it reconnects and ACKs only after successful processing. Headers apply to both endpoints. Avoid a whole-request HTTP timeout on SSE. The [browser example](../../../../examples/nats-events/browser-client.js) uses Cookie authentication, serial processing and explicit ACK. Native EventSource cannot set custom Authorization headers; configure cross-origin credentials/CORS when needed. Applications handle login redirects on authentication failure.
+Go clients can use pkg/eventclient.Client with Resync and Handle callbacks; it reconnects and ACKs only after successful processing. Headers apply to both endpoints. Avoid a whole-request HTTP timeout on SSE. The browser example (`examples/nats-events/browser-client.js`) uses Cookie authentication, serial processing and explicit ACK. Native EventSource cannot set custom Authorization headers; configure cross-origin credentials/CORS when needed. Applications handle login redirects on authentication failure.
 
 ## Lifecycle and recovery
 
@@ -106,3 +106,7 @@ reliable.offline_retention defaults to 168h (7 days), configurable from 1m to 72
 Static tenant plus static consumer means one shared recipient: new connections replace old ones. Use only for an independently authorized single recipient; multi-user broadcasts need verified consumer_from identities.
 
 MaxAckPending=1 and one HTTP ACK per event limit throughput to processing time plus RTT (about 20 events/second at 50ms RTT). This suits configuration notifications. Larger windows and batch ACK are not implemented.
+
+Reliable SSE pulls one event at a time with `MaxAckPending: 1`. The next event is delivered after the current event is acknowledged; an unacknowledged event is redelivered after `ack_wait`. Pull batch size is not configurable.
+
+`sse.max_event_bytes` bounds the raw event. The JSON ACK envelope and SSE framing do not count against the online subscription's `buffer_bytes` queue budget. Excessively large raw events and invalid UTF-8 are terminated for that consumer. Reload and shutdown end active SSE streams so clients can reconnect and resume from their durable progress. Lease renewal failures use the `lease_lost` disconnect reason.

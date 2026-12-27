@@ -72,7 +72,7 @@ LiteGate's built-in secret resolver (`internal/secret`) decrypts payloads marked
 
 ## 3. DNS provider fields supported by the web console
 
-The CredKeeper web console can store credentials for these 4 providers. Alibaba Cloud, Tencent Cloud and Cloudflare are DNS providers built into LiteGate by default; Huawei Cloud requires compiling its plugin in with `litegate build --dns` first, see [DNS providers](dns-providers.md).
+The CredKeeper web console can store credentials for these 4 providers. Alibaba Cloud, Tencent Cloud and Cloudflare are DNS providers built into LiteGate by default; Huawei Cloud requires compiling its plugin in with `litegate build --dns huaweicloud` first, see [DNS providers](dns-providers.md).
 
 | Provider | Type (`type`) | Required fields | Optional fields | Permission advice |
 | :--- | :--- | :--- | :--- | :--- |
@@ -175,12 +175,13 @@ auto_cert:
 
     # 3. Huawei Cloud wildcard certificates (requires the Huawei Cloud DNS plugin)
     - name: huawei
-      type: huawei
+      type: huaweicloud
       domains:
         - "*.huawei.mycompany.com"
       config:
         access_key_id: "secret+http://127.0.0.1:8088/v1/secret/huawei#access_key_id"
         secret_access_key: "secret+http://127.0.0.1:8088/v1/secret/huawei#secret_access_key"
+        region_id: "cn-north-1"
 
     # 4. Cloudflare wildcard certificates
     - name: cloudflare

@@ -96,7 +96,7 @@ ingress_plugins:
 - 绑定通过 `reflect.DeepEqual` 比较。仅改变 `password_env` 所指环境变量的值不会重建实例；需改变绑定配置或重启才能加载新密码。
 - 钩子在全局 IP 规则和 IDS 之后、Site 选择之前。宿主已剥离权威信任头，非可信连接的 `X-Forwarded-Proto` / `X-Forwarded-Host`，及非可信选路客户端的 `X-Selector-Sid`，并注入来源和转发协议元数据。宿主 `Server` 和 `Alt-Svc` 响应头在插件拒绝接管后才设置。
 
-完整参考实现见 [forward_proxy](../../examples/plugins/ingress/forwardproxy/README.md)，
+完整参考实现见 forward_proxy (`examples/plugins/ingress/forwardproxy/README.md`)，
 它包含真实 HTTP、HTTPS CONNECT、缓冲字节、半关闭、DNS 地址校验和关闭测试。
 公开实现源码位于 `pkg/plugins/forwardproxy`，标准 CLI 已空导入注册；Dashboard、
 CLI 和 MCP 使用同一份注册表与 Manifest 展示它，类型为 `ingress`。
@@ -111,10 +111,36 @@ CLI 和 MCP 使用同一份注册表与 Manifest 展示它，类型为 `ingress`
 `proxyutil.Tunnel(ctx, w, r, backend, idle)`（导入 `pkg/plugin/proxyutil`） 接管已授权且已拨号的连接，统一处理 HTTP/1 Hijack、HTTP/2/3 流、双向复制和取消。半关闭仅在 HTTP/1 劫持连接上保留；HTTP/2/3 下载结束即停止上传并返回，及时发送流结束信号。调用者负责关闭 backend，ctx 应有最大生命周期截止时间。
 
 共用网站入口时必须配置 `hosts` 或开启 `probe_resistance`，否则正常站点的 absolute-form HTTP/1 请求也可能收到 407。`hosts` 限制 TLS SNI；明文入口应使用独立入口或 probe_resistance。
-成功 bcrypt 认证缓存请求认证头的 SHA-256 摘要 5 分钟，命中时续期，使用常量时间比较；缓存仅存一项，每实例最多同时进行两次 bcrypt 验证，等待并发槽位受请求 Context 约束且最多 100ms，超时返回 407（probe_resistance 下继续网站选路）。
-通配域名规则默认拒绝本机网卡地址、NAT64 `64:ff9b::/96`、`240.0.0.0/4` 和 `198.18.0.0/15`；有意访问这些目标须显式配置 IP/CIDR，deny 规则始终优先。
-DNS 解析与每个地址拨号各有独立 dial_timeout，整个请求仍受 max_duration 约束；所有 DNS 答案在拨号前统一校验。
+bcrypt 认证成功后，进程最多缓存 256 个凭据摘要。成功结果可复用五分钟，命中时续期。自上次成功或命中起 24 小时内，已过期的摘要在账号与当前 bcrypt 哈希仍匹配时可使用预留容量重新校验。每个绑定最多同时运行两次 bcrypt 校验，其中最多一次用于未验证凭据。未验证的请求按来源排队，每个来源每秒可校验两次，突发上限为四次。未验证队列饱和时，首次登录仍可能超时。并发槽位最长等待两秒，已开始的校验只受请求自身的 Context 约束。启用 `probe_resistance` 后，快速失败的代理请求至少等待两秒再回退到网站选路。普通 origin-form 网站请求直接继续选路。bcrypt cost 最高为 14。
 
-Dependencies.Context 仅向 ingress 插件注入；其他插件类型得到 nil。
+### 正向代理配置
+
+| 配置 | 行为 |
+| --- | --- |
+| `allowed_sources` | 可选的来源 IP 或 CIDR，例如 `[10.0.0.0/8]`。使用 LiteGate 按可信代理规则解析的客户端 IP。未命中时返回 403，开启防探测时继续网站选路。 |
+| `max_connections` | 每个绑定中活动的 CONNECT 隧道和转发中的 HTTP 请求总数，默认 256。 |
+| `max_connections_per_client` | 单个来源的活动请求上限。来源配额按完整 IPv4 地址或 IPv6 `/64` 聚合。Unix 入口无法解析客户端 IP 时，按连接单独计数。默认取全局上限的一半并向下取整，最小 1，最大 32。 |
+| `users` | 账户列表，每项配置 `username`，并在 `password` 和 `password_env` 中二选一。配置 `users` 时省略顶层凭据。用户可通过 `allowed_destinations` 缩小绑定的目的地范围，通过 `max_connections` 限制该账号跨客户端 IP 的并发数。 |
+| `egress_source_ip` | TCP 拨号使用的本机源 IP。直连时先校验目的地 ACL，再拨号到同地址族的目标。没有匹配地址时返回 502 和地址族不匹配说明。使用上级代理时，该源 IP 只绑定到上级代理的连接。 |
+| `upstream_proxy` | 可选的 `http://host:port` 或 `socks5://host:port`，URL 可带凭据。普通 HTTP 请求也通过 CONNECT 交给 HTTP 上级代理，因此上级必须允许向已校验的目标 IP 和端口建立 CONNECT。 |
+| `dns_server` | 可选的 DNS 服务器 IP，可指定端口，默认端口为 53。省略时使用系统解析器。 |
+| `dns_cache_ttl` | 成功解析默认缓存 15 秒，最长可配为 1 分钟。同一域名的并发缓存未命中共享一次查询，每个调用仍受各自的截止时间约束。每次新拨号前按目的地策略校验整个 DNS 结果集，包括缓存结果。 |
+
+访问受保护的地址时，适用的各级白名单均须显式允许相应 IP 或 CIDR。WebSocket 可通过 CONNECT 隧道传输。暂不支持绝对形式的 `ws://` Upgrade。
+
+Debug 日志记录拒绝原因。指标 `litegate_forward_proxy_active_tunnels` 和 `litegate_forward_proxy_denied_total` 按绑定统计，后者额外带有拒绝原因标签。`litegate_ingress_tunnel_bytes_total` 在 CONNECT 结束后记录双向载荷字节数。默认访问日志分别记录请求 `upload_bytes` 和响应 `size_bytes`。
+
+通配域名规则默认拒绝本机网卡地址、NAT64 `64:ff9b::/96`、`240.0.0.0/4` 和 `198.18.0.0/15`；有意访问这些目标须显式配置 IP/CIDR，deny 规则始终优先。
+DNS 解析和所有地址拨号共享 `dial_timeout` 总预算，整个请求仍受 `max_duration` 约束；所有 DNS 答案在拨号前统一校验。
+
+Dependencies.Context 向 ingress 和 extension 插件注入；旧 action、middleware 插件的该字段可能为 nil。
 网卡地址快照缓存 30 秒后按需刷新。云主机的 1:1 NAT 弹性公网 IP 可能不在网卡上，网卡检查无法识别回连该 IP；应把网关公网 IP 加入 `denied_destinations`。
 绑定不变时会复用实例；仅修改 `shutdown_grace` 不会更新该实例已保存的退役宽限期，需改变绑定或重启使新值生效。
+
+### 绑定复用与环境变量访问
+
+未改变的 ingress 绑定会跨配置代复用，包括新增、删除或调整其他绑定顺序时。旧代退休不会取消当前代仍在使用的绑定。改变或删除的绑定按原有宽限策略排空；进程关闭时立即关闭所有已发布的绑定，即使未提交的候选也引用了它们。
+
+`Dependencies.LookupEnv` 读取网关持有的环境变量，包括为隔离嵌入式运行时而封存的密钥。独立插件宿主可以提供自己的读取函数；函数为 nil 时可回退到 `os.LookupEnv`。不得记录读取到的密钥。
+
+Ingress 和 extension 绑定拥有自己的上下文和 `Close(context.Context)` 生命周期。旧 action、middleware 插件继续使用 `Provision`/`Cleanup`，其依赖上下文可能为 nil。KV 和文件存储注册的是共享实例，注销不代表排空或关闭；提供者必须将后台工作绑定到调用方上下文，或显式管理资源释放。

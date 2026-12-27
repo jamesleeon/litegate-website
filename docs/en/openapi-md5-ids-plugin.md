@@ -1,6 +1,6 @@
 # OpenAPI MD5 IDS Provider: Configuration and Protocol
 
-`openapi-md5` is an IDS Provider registered in the default LiteGate binary, blank-imported by the default entrypoint like NATS. It takes part in request verification only on routes bound to it. It verifies an MD5 signature over the raw body; on success it returns `ActionForward` without setting `Discovery`, and the route's action continues.
+`openapi-md5` is an optional compatibility IDS provider, excluded from default builds. Enable it explicitly with `go build -tags openapi_md5 ./cmd/litegate`. Once compiled in, it takes part in request verification only on routes bound to it. It verifies an MD5 signature over the raw body; on success it returns `ActionForward` without setting `Discovery`, and the route's action continues.
 
 > MD5 exists only for compatibility with existing clients. New protocols should prefer HMAC-SHA256.
 
@@ -157,6 +157,6 @@ client := apiclient.NewClient(
 resp, err := client.PostJSON("/openapi/orders", []byte(`{"sku":"A-1"}`))
 ```
 
-The implementation is in `internal/plugins/openapi_md5/provider.go` and is registered by default through `cmd/litegate/plugins.go`. After rebuilding the gateway, query it with `litegate plugins inspect ids/openapi-md5`. For the development contract see the [IDS Provider guide](ids-provider-plugin-guide.md).
+The implementation is in `internal/plugins/openapi_md5/provider.go`, registered through `cmd/litegate/plugins_openapi_md5.go` only with the `openapi_md5` build tag. After rebuilding the gateway, query it with `litegate plugins inspect ids/openapi-md5`. For the development contract see the [IDS Provider guide](ids-provider-plugin-guide.md).
 
 The MD5 protocol doesn't cover the host, path or query, and the timestamp window is not one-time replay protection; interfaces sharing a secret share the same signature boundary, and protocol extensions require changing both client and server.

@@ -53,9 +53,11 @@ A request to `/legacy/users/42?view=full` is sent to the current upstream as `/a
 
 `pattern` and `target` must be configured together. Anchor the whole path with `^` and `$`: the implementation uses `ReplaceAllString`, and an unanchored regex may replace several matching fragments.
 
-The replacement supports `$1`, `${1}` and named capture group references. When a capture group is directly followed by ordinary characters, use `${1}` to mark the boundary, as in `/v${1}suffix`. The path target doesn't expand request variables such as `{query.x}` or `{header.X}`; those work in the query `set` / `add` below.
+The replacement supports `$1`, `${1}` and named capture group references. When a capture group is directly followed by ordinary characters, use `${1}` to mark the boundary, as in `/v${1}suffix`; `/v$1suffix` refers to a group named `1suffix`. Referring to a group that `pattern` does not define is rejected at load time; write `$$` for a literal `$`. Path targets also expand request variables such as `{query.x}` and `{header.X}`. Values are escaped as path segment data. Dot segments and empty variable-only segments produce HTTP 400.
 
 The legacy form `rewrite.pattern` / `rewrite.target` is still supported but cannot be combined with `rewrite.path`. Use `path` for new configuration.
+
+When you only need to replace the entire request path with a fixed path (without regex capture groups or query changes), you can use the scalar shorthand `rewrite: /new_path`: it replaces `URL.Path` directly (with no regex matching or variable expansion) and keeps the original query string unchanged.
 
 ## 3. Query rewriting
 
@@ -102,7 +104,7 @@ The operations always run in the order **`remove → rename → set → add`**, 
 
 rename works from one snapshot of the source values rather than moving them serially in map iteration order. For example `a: b`, `b: c` moves the old `a` to `b` and the old `b` to `c`; the old `a` doesn't end up in `c`. Renaming several sources to the same target is rejected at load time.
 
-`set` / `add` values support path capture groups and request variables such as `{host}`, `{path}`, `{query.x}`, `{header.X}` and `{cookie.x}`. Here `{path}` is the path after this rewrite; `{query.x}` reads the request URL's query parameters, not the query being built, so don't rely on the order of `set` entries. Query capture references use `$1`, `$2` and so on; the query template treats braces as request variables, so don't copy the path target's `${1}` form. Strings supplied by the request are expanded only once; a request value that is literally `$1` stays as plain text.
+`set` / `add` values support path capture groups and request variables such as `{host}`, `{path}`, `{query.x}`, `{header.X}` and `{cookie.x}`. Here `{path}` is the path after this rewrite; `{query.x}` reads the request URL's query parameters, not the query being built, so don't rely on the order of `set` entries. Query capture references support `$1`, `$2` and `${1}`. Strings supplied by the request are expanded only once; a request value that is literally `$1` stays as plain text.
 
 You can omit `path` and configure only `query`. **If `path` is configured but doesn't match, the whole rewrite is skipped, query operations included.** To change parameters on every request of a route, use a query-only rewrite, or make sure the path regex covers the route's requests.
 
@@ -133,6 +135,18 @@ routes:
 
 `/callback?state=sub.abc` goes to 9002 as `/sub_callback?state=sub.abc`; other `/callback` requests go to 9001. If the new service also accepts `/callback`, just remove the first route's rewrite; the split still works.
 
+In v2 site YAML, the same configuration can also be written concisely using the `=/path` exact-path list shorthand and static path `rewrite` (on the same path and priority, conditional routes automatically precede the unconditional fallback):
+
+```yaml
+site: oauth.example.com
+
+=/callback:
+  - match: {query: {state: "sub.*"}}
+    rewrite: /sub_callback
+    proxy: 127.0.0.1:9002
+  - proxy: 127.0.0.1:9001
+```
+
 The `state` prefix only selects the route; the OAuth backend must still verify that state is random, unexpired and bound to the session. See [Single callback URL routing](../09-advanced/oauth-single-callback.md) for the full approach.
 
 ## 5. Named middleware form
@@ -146,6 +160,8 @@ middlewares:
   legacy-adapter:
     type: rewrite
     config:
+      method: GET
+      strip_suffix: .html
       path_pattern: '^/legacy/(.*)$'
       path_target: '/api/${1}'
       query_remove: 'debug,internal'
@@ -165,7 +181,7 @@ The named form is the same capability as the route's inline `rewrite`, with the 
 
 ## 6. Encoding, signatures and troubleshooting
 
-- The path regex matches the decoded path. After rewriting, `RawPath` is cleared and the path is re-escaped when forwarded; protocols that depend on the original percent-encoding should be checked carefully.
+- Path regexes match the decoded path. Copied captures and unmatched text retain the original escapes, including `%2F`.
 - Rewriting only the path doesn't re-encode the query. After query changes the query string is generated with standard URL encoding, so parameter order, spaces and percent-encoding may change.
 - Components that verify signatures over the original URI should use `{original_uri}` / `{original_path}`, or avoid changing signed content. rewrite keeps the original URI in the request context; to hand it to a trusted backend, project it into a request header with the Action's `headers`; see the [Proxy documentation](../04-actions/proxy.md#8-url-rewrite-rewrite).
 - With query operations configured, a malformed query string returns `400`; a URI over 16 KiB after rewriting returns `414`. When the path regex doesn't match, this rewrite's processing and checks are skipped.

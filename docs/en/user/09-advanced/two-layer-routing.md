@@ -45,7 +45,7 @@ Thinking in these two layers, many cases that used to need Nginx `if` + `rewrite
 
 - **Host**: `Host`, `HostRegexp`
 - **Path**: `Path`, `PathPrefix`, `PathSuffix`, `PathRegex`
-- **Query**: `Query`, `QueryPrefix` / `QueryIPrefix`, `QuerySuffix` / `QueryISuffix`, `QueryRegex`
+- **Query**: `Query`, `QueryPrefix` / `QueryIPrefix`, `QuerySuffix` / `QueryISuffix`, `QueryRegex` / `QueryRegexp`
 - **Header**: `Header`, `HeaderRegexp`, `HeaderPrefix` / `HeaderIPrefix`, `HeaderSuffix` / `HeaderISuffix`
 - **Cookie**: `Cookie`, `CookieRegex`, `CookiePrefix` / `CookieIPrefix`, `CookieSuffix` / `CookieISuffix`
 - **Source / method**: `ClientIP` (CIDR supported), `Method`
@@ -190,7 +190,7 @@ To simply strip one prefix, the lighter [`strip_prefix`](../04-actions/proxy.md#
     body: "forbidden"
 ```
 
-(`ClientIP` uses the directly connected IP; if another proxy sits in front of LiteGate, configure `trusted_proxies` so it parses `X-Forwarded-For`.)
+(`ClientIP` prefers the resolved ingress client IP. Behind a proxy, configure `real_ip.trusted_proxies` correctly; forwarding headers from untrusted peers are ignored. Without ingress metadata it falls back to the connection address.)
 
 ### 3.9 Selecting instance subsets by request attributes (service discovery subset routing)
 
