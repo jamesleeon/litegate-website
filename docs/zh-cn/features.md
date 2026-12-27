@@ -21,7 +21,7 @@ LiteGate 是把网站、API 和内网服务接到用户面前的应用网关。�
 | 弄清插件为什么放行、请求去了哪里 | 按 Trace ID 展开路由、IDS 原因、筛选、回退、限流、上游尝试和最终响应 | 使用真实请求和 Dashboard Logs；[IDS 决策链路](ids-observability.md) |
 | 把办公室、家庭或隔离网络中的服务发布到公网 | Connect 节点主动连接公网网关，可保留内网 TLS 私钥 | 需公网网关和内网 Connect 节点；[Connect](user/09-advanced/connect.md) |
 | 从本机连接远程私有数据库、Redis 或 SSH | Forward 把获准的远程 TCP 服务映射为本机端口 | 本机运行客户端，服务端配置目标和 Token；[数据库访问](database-proxy-solution.md) |
-| 给浏览器推送消息或接入可靠通知 | HTTP → NATS、NATS → SSE，按场景使用 JetStream 的 ACK/重投 | 需编入 NATS 插件及外部 NATS Server；[NATS 能力表](nats_capability_matrix.md) |
+| 给指定的用户或租户发通知 | 一条 HTTP POST；在线实时推送（SSE），离线补收，应用确认与重投 | 需编入 NATS 插件及外部 NATS Server；[NATS 能力表](nats_capability_matrix.md) |
 
 ## 从熟悉的产品场景理解 LiteGate
 
@@ -166,7 +166,9 @@ IDS 不能替换 Router 已选中的 Service，也不能返回任意目标 URL�
 | HTTP 正向代理 | HTTP CONNECT、目标 ACL，通过 Forward Proxy 入口插件提供 | [Forward 与正向代理](forward-vs-forward-proxy.md)、[Ingress 插件](ingress-plugin-guide.md) |
 | 命令与 API 管理 | Connect CLI 与 HTTP 接口、资产接入流程 | [Connect CLI / HTTP](user/09-advanced/connect-cli-http.md) |
 
-## 9. NATS 与实时事件
+## 9. 企业通知与 NATS
+
+业务系统发一条 HTTP POST，在线用户实时收到，离线用户上线后补收，收件范围由已验证的租户和用户身份决定。入口见[事件通知指南](user/09-advanced/event-notification.md)。
 
 | 功能 | 支持内容 | 参考 |
 | --- | --- | --- |

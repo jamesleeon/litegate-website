@@ -77,7 +77,7 @@ routes:
         max_connections: 100
 ```
 
-该示例还需要在站点或路由上配置认证中间件，使网关提供已验证的租户身份。没有身份或不在列表中返回 403；浏览器传入 `?tenant=team_b` 不会改变订阅身份。主题只允许静态值，或只包含 `{auth.tenant}` 的模板，不允许 `subject_from`、客户端字段模板或订阅通配符。`tenant` 和 `tenants` 二选一。
+该示例还需要在站点或路由上配置认证中间件，使网关提供已验证的租户身份。没有身份或不在列表中返回 403；浏览器传入 `?tenant=team_b` 不会改变订阅身份。主题只允许静态值，或只包含 `{auth.tenant}`、`{auth.subscriber}` 的模板，不允许 `subject_from`、客户端字段模板或订阅通配符。`tenant` 和 `tenants` 二选一。
 
 原生 `EventSource` 不能设置任意 Authorization 请求头，浏览器认证通常使用已有的 Cookie 会话；跨域需要正确配置凭证和 CORS。客户端无需也不应自行设置内部的验证标记头。连接最长保留 `max_duration`，重连时重新认证；建立连接后的身份撤销不会自动即时生效。
 

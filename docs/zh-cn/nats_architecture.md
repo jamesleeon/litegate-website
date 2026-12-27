@@ -187,10 +187,11 @@ subject 有三种来源,动态来源必须被约束:
 ### 4.3 可靠性与运维
 
 - **连接管理**(`client_manager.go`):懒连接、按配置指纹热更新(make-before-break)、引用计数优雅 Drain;`publish` 模式另有最多 8 条独占发布连接。
-- **在途背压**:`max_in_flight` 按站点+路由+配置分组计数,超限 `503`。
+- **在途背压**:`max_in_flight` 按站点+路由+配置分组计数,超限 `429`。
 - **超时语义分离**:`publish_timeout` 只约束网关自己的发送/PubAck,**永远不会写成消息的 deadline**;业务有效期用 `message_deadline` 单独表达,避免排队的可靠消息被消费者误判为过期。
 - **Stream 兜底**:`create_if_absent` 只建不改;发布时发现流被删会失效缓存并自愈一次。
-- **错误可诊断**:同样是 `503`,指标的 `result` 标签区分 `no_responders`(没消费者)、`unavailable`(连不上 NATS)、`rejected`(消费者满)。
+- **错误可诊断**:同样是 `503`,指标的 `result` 标签区分 `no_responders`(没消费者)、`unavailable`(连不上 NATS);网关自身限流是 `429`,对应 `rejected`。
+- **断线快速失败**:重连期间的请求立即返回 `503`,不进入重连缓冲,恢复后也不会补发。
 
 ---
 

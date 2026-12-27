@@ -24,6 +24,7 @@
 <a href="index.html">Home</a>
 <a href="guide.html">Guide</a>
 <a href="features.html" aria-current="page">Features</a>
+<a href="notify.html">Notify</a>
 <a href="ids.html">IDS</a>
 <a href="ecosystem.html">Ecosystem</a>
 <a href="../docs/en/">Docs</a>
@@ -91,7 +92,7 @@
 <a href="#discovery">Discovery and containers</a>
 <a href="#network">Layer 4 and connectivity</a>
 <a href="#operations">Configuration and operations</a>
-<a href="#extensions">Events and plugins</a>
+<a href="#extensions">Notifications and plugins</a>
 </nav>
 <a class="back-top" href="#content">Back to top ↑</a>
 </aside>
@@ -542,16 +543,30 @@
 </section>
 <section class="feature-section" id="extensions">
 <div class="category-head">
-<h2>Events and plugins</h2>
-<p>Connect event systems and extend gateway behavior.</p>
+<h2>Business notifications and plugins</h2>
+<p>Reach the right people with one HTTP POST, and extend the gateway with Go plugins.</p>
 </div>
 <div class="feature-grid">
 <article class="feature">
 <div class="feature-title">
-<h3>NATS and SSE notifications</h3>
+<h3>Live notifications</h3>
 <span class="badge">Default plugin</span>
 </div>
-<p>Use NATS actions, notification transport and browser SSE subscriptions, with subscription quotas and slow-client handling. Included by default; the nonats build tag removes it. Requires a configured NATS service.</p>
+<p>Your backend sends one HTTP POST and online users receive it in the browser over SSE. The gateway handles heartbeats, reconnects, fan-out across nodes and slow clients. Requires a NATS server.</p>
+</article>
+<article class="feature">
+<div class="feature-title">
+<h3>Offline catch-up and acknowledgment</h3>
+<span class="badge">Default plugin</span>
+</div>
+<p>Messages for offline users are kept for 7 days by default and delivered in order when they return. The next message follows once the application acknowledges; unacknowledged messages are delivered again. Requires NATS JetStream.</p>
+</article>
+<article class="feature">
+<div class="feature-title">
+<h3>Delivery by tenant and user</h3>
+<span class="badge">Default plugin</span>
+</div>
+<p>Verified JWT identity decides who receives a message: one user, a whole tenant or everyone. Clients cannot subscribe to other people's messages by changing parameters.</p>
 </article>
 <article class="feature">
 <div class="feature-title">

@@ -14,6 +14,11 @@ The gateway does not embed NATS Server, implement application transactions or gu
 
 ## Timeouts and retries
 
+- `429`, and `503` with the result `no_responders`, mean that no backend ran the request. Retry with backoff.
+- `503` with the result `unavailable` usually means that the request was refused before it was sent. Requests already sent at the moment of a disconnect are the exception, so keep the same idempotency key when retrying a write.
+- After `504` the backend may have run the request. Retry a write only with its original idempotency key, or check its outcome first.
+- `request` mode has no gateway deduplication, and each retry gets a new `LiteGate-Request-Id`. Send a business key in the body or an allowed header and deduplicate in the consumer.
+- Total backoff should exceed `reconnect_wait` (1 second by default). `pkg/natspub` retries twice within at most 0.6 seconds by default; raise this with `natspub.WithRetry` to ride out a reconnect.
 - `request_timeout` covers acquiring the NATS connection and waiting for the reply. `publish_timeout` covers acquiring a connection and the NATS operation, including Flush, PubAck, schedule cancellation, SSE setup or ACK.
 - Core publish defaults to HTTP `202` after Flush. JetStream publish defaults to `202` after PubAck. Reuse the same idempotency key for retries of one JetStream operation within the stream's duplicate window.
 - A scheduled publish with `jetstream.duplicate: true` confirms the original sequence. Its response omits `schedule.fire_at`. Custom templates expand `{{fire_at}}` to an empty string for duplicate acknowledgements. With an explicit `schedule.key_from`, keep the schedule key and use a new idempotency key to reschedule.

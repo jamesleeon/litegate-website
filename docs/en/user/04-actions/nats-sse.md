@@ -70,7 +70,7 @@ routes:
         max_connections: 100
 ```
 
-Missing or unlisted identities return 403. Query parameters cannot change the tenant. Use exactly one of `tenant` (static subject) or `tenants` (verified tenant template). Subscription templates only allow `{auth.tenant}`; client field templates, `subject_from` and subject wildcards are rejected.
+Missing or unlisted identities return 403. Query parameters cannot change the tenant. Use exactly one of `tenant` (static subject) or `tenants` (verified tenant template). Subscription templates only allow `{auth.tenant}` and `{auth.subscriber}`; client field templates, `subject_from` and subject wildcards are rejected.
 
 Native `EventSource` cannot set arbitrary Authorization headers. Use an existing cookie session, and configure credentialed CORS if crossing origins. Clients must not set internal identity verification headers themselves. Connections expire after `max_duration` and authenticate again on reconnect; identity revocation is not applied immediately to existing streams.
 

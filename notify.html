@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>企业通知能做什么 · LiteGate</title>
+<meta name="description" content="从让页面自动更新，到只通知某一个人、离线补收、处理确认和多节点部署：分 6 级看懂 LiteGate 企业通知能做什么，每级只多几行配置。">
+<link rel="alternate" hreflang="zh-CN" href="notify.html">
+<link rel="alternate" hreflang="en" href="en/notify.html">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="notify.css">
+<script>document.documentElement.classList.add("js")</script>
+<script src="main.js" defer></script>
+<script src="notify.js" defer></script>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><span class="brand-mark">L</span>LiteGate</a>
+    <button class="nav-toggle" type="button" aria-label="菜单" aria-expanded="false">☰</button>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="index.html">首页</a>
+      <a href="guide.html">场景指南</a>
+      <a href="features.html">功能列表</a>
+      <a href="notify.html" aria-current="page">通知</a>
+      <a href="ids.html">IDS</a>
+      <a href="ecosystem.html">生态</a>
+      <a href="docs/zh-cn/">文档</a>
+      <a href="en/notify.html" data-lang-switch="en">English</a>
+      <a class="btn-sm" href="https://github.com/jamesleeon/LiteGate">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section class="page-hero">
+  <div class="wrap">
+    <p class="kicker">企业通知 · Notify</p>
+    <h1>后端发一个请求，<em>该知道的人就知道了</em></h1>
+    <p class="lead">审批通过、工单分配、报表生成后，后端发一条 HTTP POST。LiteGate 按主题和登录身份把通知推到页面。需要离线补收时，再开启 JetStream 和应用确认。</p>
+  </div>
+</section>
+
+<div class="wrap guide-layout">
+
+<nav class="guide-toc" aria-label="本页目录">
+  <p>从简单到复杂</p>
+  <ol>
+    <li><a href="#try">先点着试试</a></li>
+    <li><a href="#choose">按场景选择</a></li>
+    <li><a href="#level-1">1. 页面自己更新</a></li>
+    <li><a href="#level-2">2. 按主题分开</a></li>
+    <li><a href="#level-3">3. 只给自己公司</a></li>
+    <li><a href="#level-4">4. 只给一个人</a></li>
+    <li><a href="#level-5">5. 离线补收</a></li>
+    <li><a href="#level-6">6. 放到生产</a></li>
+    <li><a href="#more">还能做什么</a></li>
+    <li><a href="#limits">什么时候别用</a></li>
+    <li><a href="#start">开始用</a></li>
+  </ol>
+</nav>
+
+<div class="guide-body">
+
+<section class="guide-section" id="try">
+  <h2>先点着试试</h2>
+  <p>选一种发法，点“发送”，看谁会收到。再让张三离线，发一条，看看区别。</p>
+  <div class="demo" data-notify-demo>
+    <div class="demo-modes" role="group" aria-label="发送方式">
+      <button type="button" data-level="1" aria-pressed="true"><b>1</b>发给所有人</button>
+      <button type="button" data-level="2" aria-pressed="false"><b>2</b>按主题</button>
+      <button type="button" data-level="3" aria-pressed="false"><b>3</b>按公司</button>
+      <button type="button" data-level="4" aria-pressed="false"><b>4</b>发给一个人</button>
+      <button type="button" data-level="5" aria-pressed="false"><b>5</b>离线补收</button>
+    </div>
+    <div class="demo-send">
+      <p>发给 <strong data-message>所有人：今晚 22:00 维护</strong></p>
+      <button type="button" class="btn btn-primary" data-send>发送</button>
+    </div>
+    <ul class="demo-people">
+      <li data-person="zhang">
+        <div><strong>张三</strong><small>acme 公司 · 订单页</small></div>
+        <button type="button" class="demo-toggle" data-toggle aria-pressed="false">设为离线</button>
+        <p data-state>等待消息</p>
+      </li>
+      <li data-person="li">
+        <div><strong>李四</strong><small>acme 公司 · 公告页</small></div>
+        <p data-state>等待消息</p>
+      </li>
+      <li data-person="wang">
+        <div><strong>王五</strong><small>globex 公司 · 订单页</small></div>
+        <p data-state>等待消息</p>
+      </li>
+      <li data-person="guest">
+        <div><strong>访客</strong><small>没登录 · 订单页</small></div>
+        <p data-state>等待消息</p>
+      </li>
+    </ul>
+    <p class="demo-note" data-live aria-live="polite"></p>
+    <script type="application/json" data-rules>{"sent": {"1": "所有人：今晚 22:00 维护", "2": "订单主题：新订单 SO-1001", "3": "acme 公司：配置已更新", "4": "acme 公司的张三：请假已批准", "5": "acme 公司的张三：合同即将到期"}, "no": {"topic": "不收：没有订阅订单主题", "tenant": "不收：不是这个公司", "user": "不收：不是发给他的", "login": "连不上：没有登录（401）"}, "rules": {"1": {}, "2": {"li": "topic"}, "3": {"wang": "tenant", "guest": "login"}, "4": {"li": "user", "wang": "tenant", "guest": "login"}, "5": {"li": "user", "wang": "tenant", "guest": "login"}}, "text": {"waiting": "等待消息", "offline": "离线", "missed": "离线，错过了这条", "held": "离线，已保存 {n} 条", "got": "收到", "acked": "收到，处理后已确认", "caughtUp": "补收 {n} 条，处理后已确认", "stored": "消息已经存好。点“恢复上线”，看看补收。", "count": "{n} 人收到。", "nobody": "没人收到：张三离线，这条消息就错过了。换成第 5 种再试。", "goOffline": "设为离线", "goOnline": "恢复上线", "wentOffline": "张三离线了。现在发一条试试。", "nothingLost": "已补收并确认第 5 级保存的消息。", "backOnline": "张三上线了，页面会先刷新一次当前数据。"}}</script>
+  </div>
+  <p class="demo-caption">这是页面内的演示，没有真的发消息；收发规则和第 1 到 5 级的配置一致。</p>
+  <noscript><p>演示需要 JavaScript。不开启也没关系，下面每一级都写明了谁会收到。</p></noscript>
+</section>
+
+<section class="guide-section" id="choose">
+  <h2>你的场景用哪一级？</h2>
+  <div class="notify-flow">
+    <div>业务后端<small>HTTP POST</small></div>
+    <div>LiteGate<small>鉴权与路由</small></div>
+    <div>NATS<small>广播或持久化</small></div>
+    <ul><li>浏览器 · SSE</li><li>后端服务 · SSE</li><li>网关插件 · 在线信号</li></ul>
+  </div>
+  <p>页面重新查询就能恢复状态，选第 1 至 4 级。需要逐条补收和确认，选第 5 级。准备部署多台网关，再看第 6 级。</p>
+  <div class="notify-choices">
+    <a href="#level-1"><b>01</b>公告与看板</a>
+    <a href="#level-2"><b>02</b>按主题刷新</a>
+    <a href="#level-3"><b>03</b>租户隔离</a>
+    <a href="#level-4"><b>04</b>个人提醒</a>
+    <a href="#level-5"><b>05</b>离线补收与确认</a>
+    <a href="#level-6"><b>06</b>多节点部署</a>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-1">
+  <p class="kicker">第 1 级</p>
+  <h2>让打开的页面自己更新</h2>
+  <p>后端说一声，所有打开的页面立即收到，用户不用再刷新。</p>
+  <h3>你可以用它做</h3>
+  <ul class="fit">
+    <li>发布系统公告、停机提醒</li>
+    <li>数据大屏、看板有新数据就刷新</li>
+    <li>后台任务跑完，页面自动显示结果</li>
+  </ul>
+  <p class="who-gets"><strong>谁会收到</strong>所有打开页面的人。没有登录要求，内容不要涉及敏感信息。</p>
+  <p class="setup-note">先<a href="#start">连接 NATS</a>。每一级都是一份独立的站点配置，替换上一份即可。前五级只允许本机发布，订阅页面需与 <code>/events</code> 同源。远程测试时把发布白名单改成可信后端的地址。<code>reload()</code> 和 <code>show()</code> 由你的应用实现。</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">站点配置</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln">  <span class="k">publish</span>: <span class="s">notify.all</span></span><span class="ln"><span class="p">/events</span>:</span><span class="ln">  <span class="k">subscribe</span>: <span class="s">notify.all</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">后端发一条</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"type":"notice","text":"今晚 22:00 维护"}'</pre>
+      </div>
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>app.js<span class="label">浏览器自带，不用装库</span></div>
+<pre><span class="k">const</span> es = <span class="k">new</span> EventSource(<span class="s">'/events'</span>)
+es.onopen = () =&gt; reload()     <span class="c">// 连上先刷新一次</span>
+es.onmessage = e =&gt; show(JSON.parse(e.data))</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-2">
+  <p class="kicker">第 2 级</p>
+  <h2>不同页面，只收自己关心的</h2>
+  <p>给消息分类。订单页只收订单通知，公告页只收公告。</p>
+  <h3>你可以用它做</h3>
+  <ul class="fit">
+    <li>新订单进来，订单列表自动多一行</li>
+    <li>工单有新回复，工单页角标加一</li>
+    <li>每个页面各收各的，互不打扰</li>
+  </ul>
+  <p class="who-gets"><strong>谁会收到</strong>订阅了对应主题的人。订单页连接 <code>/events/orders</code>，公告页连接 <code>/events/news</code>。两个地址都公开，主题分类不能代替鉴权。</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">高亮行是本级改动</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln new">  <span class="k">publish</span>: <span class="s">notify.topic.{body.topic}</span></span><span class="ln new"><span class="p">/events/orders</span>:</span><span class="ln new">  <span class="k">subscribe</span>: <span class="s">notify.topic.orders</span></span><span class="ln new"><span class="p">/events/news</span>:</span><span class="ln new">  <span class="k">subscribe</span>: <span class="s">notify.topic.news</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">后端发一条</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"topic":"orders","type":"order.created","key":"SO-1001"}'</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-3">
+  <p class="kicker">第 3 级</p>
+  <h2>只让自己公司的人收到</h2>
+  <p>加上登录验证。网关直接验证你系统里已有的 JWT，A 公司的消息，B 公司的人收不到。</p>
+  <h3>你可以用它做</h3>
+  <ul class="fit">
+    <li>SaaS 系统里，每个客户公司只看到自己的动态</li>
+    <li>本公司的配置改了，全公司的页面一起更新</li>
+  </ul>
+  <p class="who-gets"><strong>谁会收到</strong>这个租户里登录了的人。没登录的连不上（401），改网址参数也换不了租户。</p>
+  <p class="setup-note">设置 <code>APP_JWT_SECRET</code>。登录服务需通过 <code>lg_token</code> Cookie 发送含 <code>user_id</code> 和 <code>tenant_id</code> 的 JWT。仅允许可信后端从请求体指定目标租户和用户。</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">高亮行是本级改动</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln new">  <span class="k">publish</span>: <span class="s">notify.tenant.{body.tenant_id}</span></span><span class="ln new"><span class="p">/events</span>:</span><span class="ln new">  <span class="k">auth</span>:</span><span class="ln new">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln new">    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span></span><span class="ln new">    <span class="k">token_from</span>: <span class="s">[cookie:lg_token]</span></span><span class="ln new">    <span class="k">subject_claim</span>: <span class="s">user_id</span></span><span class="ln new">    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span></span><span class="ln new">  <span class="k">subscribe</span>: <span class="s">notify.tenant.{auth.tenant}</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">后端发一条</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"tenant_id":"acme","type":"config.changed"}'</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-4">
+  <p class="kicker">第 4 级</p>
+  <h2>只发给某一个人</h2>
+  <p>把用户也写进主题，消息就只到一个人那里。</p>
+  <h3>你可以用它做</h3>
+  <ul class="fit">
+    <li>“你的请假已批准”</li>
+    <li>“有一张工单指派给你”</li>
+    <li>“你导出的报表可以下载了”</li>
+  </ul>
+  <p class="who-gets"><strong>谁会收到</strong>只有指定的那个用户。他不在线时，这条消息就错过了，下一级解决这个问题。</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">高亮行是本级改动</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln new">  <span class="k">publish</span>: <span class="s">notify.user.{body.tenant_id}.{body.user_id}</span></span><span class="ln"><span class="p">/events</span>:</span><span class="ln">  <span class="k">auth</span>:</span><span class="ln">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln">    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span></span><span class="ln">    <span class="k">token_from</span>: <span class="s">[cookie:lg_token]</span></span><span class="ln">    <span class="k">subject_claim</span>: <span class="s">user_id</span></span><span class="ln">    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span></span><span class="ln new">  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.tenant}.{auth.subscriber}</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">后端发一条</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"tenant_id":"acme","user_id":"zhang","type":"leave.approved"}'</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-5">
+  <p class="kicker">第 5 级</p>
+  <h2>离线时保存，处理后确认</h2>
+  <p>发布和订阅各加一行 <code>offline</code>。人不在时消息先存着，上线后按顺序补收；应用处理完再确认，没确认的会重新投递。</p>
+  <h3>你可以用它做</h3>
+  <ul class="fit">
+    <li>下班后的审批，第二天打开就能看到</li>
+    <li>合同到期、欠费这类不能漏的提醒</li>
+    <li>需要知道“系统确实处理过了”的消息</li>
+  </ul>
+  <p class="who-gets"><strong>谁会收到</strong>指定用户首次成功订阅后，离线期间的消息可在保留期内补收，默认保留 7 天。首次订阅之前的消息不会补发。同一订阅身份只保留一个活动会话，新连接会接管旧连接。</p>
+  <p class="setup-note"><a href="assets/notify/browser-client.js" download="browser-client.js">下载 browser-client.js</a>，与 <code>app.js</code> 放在同一目录，用 <code>type="module"</code> 加载 app.js。每次连接先同步最新状态。消息可能重复，请按事件 ID 或版本幂等处理。异步处理要返回 Promise，成功后客户端才会确认。</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">高亮行是本级改动</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln">  <span class="k">publish</span>: <span class="s">notify.user.{body.tenant_id}.{body.user_id}</span></span><span class="ln new">  <span class="k">offline</span>: <span class="s">true</span></span><span class="ln"><span class="p">/events</span>:</span><span class="ln">  <span class="k">auth</span>:</span><span class="ln">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln">    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span></span><span class="ln">    <span class="k">token_from</span>: <span class="s">[cookie:lg_token]</span></span><span class="ln">    <span class="k">subject_claim</span>: <span class="s">user_id</span></span><span class="ln">    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span></span><span class="ln">  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.tenant}.{auth.subscriber}</span></span><span class="ln new">  <span class="k">offline</span>: <span class="s">auth.subscriber</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">后端发一条</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"tenant_id":"acme","user_id":"zhang","type":"contract.expiring"}'</pre>
+      </div>
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>app.js<span class="label">连接、重连、确认都已处理</span></div>
+<pre><span class="k">import</span> { subscribeReliable } <span class="k">from</span> <span class="s">'./browser-client.js'</span>
+
+subscribeReliable({
+  url: <span class="s">'/events'</span>,
+  resync: () =&gt; reload(),      <span class="c">// 连上先刷新一次</span>
+  handle: msg =&gt; show(msg)     <span class="c">// 处理完自动确认</span>
+})</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-6">
+  <p class="kicker">第 6 级</p>
+  <h2>放到生产环境</h2>
+  <p>多台网关一起工作：从任意一台发，连在另一台上的人也能收到。发布接口也要验证身份，不能谁都能发。</p>
+  <h3>你可以用它做</h3>
+  <ul class="fit">
+    <li>网关多节点部署，一台出故障，另一台接着用</li>
+    <li>只有持有发布令牌的后端服务才能发通知</li>
+    <li>NATS 集群保存 3 份消息</li>
+  </ul>
+  <p class="who-gets"><strong>谁会收到</strong>和第 5 级一样，只是更稳、更安全。<code>replicas: 3</code> 需要至少 3 个节点的 NATS 集群，单机请写 1。</p>
+  <p class="setup-note caution"><strong>从第 5 级升级时注意</strong> <code>replicas: 3</code> 只对新建 Stream 生效。请用 NATS 管理工具检查并调整已有 Stream 的副本数。所有网关需共享同一 ACK 密钥。配置独立的发布密钥 <code>NOTIFY_PUBLISH_SECRET</code>，将受众为 <code>litegate-notify</code> 的 JWT 放入 <code>PUBLISH_TOKEN</code>。示例用本机 HTTP 测试，生产环境请通过 HTTPS 发送令牌。</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">高亮行是本级改动</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln new"><span class="k">notify</span>:</span><span class="ln new">  <span class="k">ack_secret_ref</span>: <span class="s">shared.notify_ack_secret</span></span><span class="ln new">  <span class="k">retention</span>: <span class="s">168h</span></span><span class="ln new">  <span class="k">replicas</span>: <span class="s">3</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln new">  <span class="k">auth</span>:</span><span class="ln new">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln new">    <span class="k">secret</span>: <span class="s">env://NOTIFY_PUBLISH_SECRET</span></span><span class="ln new">    <span class="k">token_from</span>: <span class="s">[header]</span></span><span class="ln new">    <span class="k">audience</span>: <span class="s">[litegate-notify]</span></span><span class="ln">  <span class="k">publish</span>: <span class="s">notify.user.{body.tenant_id}.{body.user_id}</span></span><span class="ln">  <span class="k">offline</span>: <span class="s">true</span></span><span class="ln"><span class="p">/events</span>:</span><span class="ln">  <span class="k">auth</span>:</span><span class="ln">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln">    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span></span><span class="ln">    <span class="k">token_from</span>: <span class="s">[cookie:lg_token]</span></span><span class="ln">    <span class="k">subject_claim</span>: <span class="s">user_id</span></span><span class="ln">    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span></span><span class="ln">  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.tenant}.{auth.subscriber}</span></span><span class="ln">  <span class="k">offline</span>: <span class="s">auth.subscriber</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">后端发一条</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Authorization: Bearer $PUBLISH_TOKEN" \
+    -H "Idempotency-Key: contract-88-expiring" \
+    -H "Content-Type: application/json" \
+    -d '{"tenant_id":"acme","user_id":"zhang","type":"contract.expiring"}'</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section" id="more">
+  <h2>还能做什么</h2>
+  <p>除了浏览器推送，还可以调度消息、通知服务和刷新插件缓存。</p>
+  <div class="grid grid-2">
+    <a class="card" href="docs/zh-cn/nats_capability_matrix.md">
+      <h3>定时发、延迟发、取消</h3>
+      <p>“30 分钟后还没付款就提醒”。到点再投递，付款了就取消。需要 NATS 2.12 以上。</p>
+    </a>
+    <a class="card" href="docs/zh-cn/user/09-advanced/event-notification.md">
+      <h3>后端服务也能收</h3>
+      <p>配置改了，所有 Go 服务立即刷新本地缓存，不用轮询。</p>
+    </a>
+    <a class="card" href="docs/zh-cn/user/09-advanced/event-notification.md">
+      <h3>网关自己也能收</h3>
+      <p>租户停用后，网关插件马上清掉缓存，后面的新请求按新状态判断。</p>
+    </a>
+    <a class="card" href="docs/zh-cn/user/04-actions/nats-events.md">
+      <h3>可靠发布的重试去重</h3>
+      <p>开启离线发布后，重试同一事件时复用相同的 <code>Idempotency-Key</code>。默认去重窗口为 10 分钟，保留期更短时以保留期为准。消费端仍需处理重复投递。</p>
+    </a>
+  </div>
+</section>
+
+<section class="guide-section" id="limits">
+  <h2>什么时候别用</h2>
+  <ul class="limits">
+    <li><strong>聊天、协同编辑</strong>：通知是单向的，浏览器要频繁往回发数据时，用 WebSocket 更合适。LiteGate 可以代理它。</li>
+    <li><strong>设备遥测、行情这类高频数据</strong>：可靠通知是一条确认后再发下一条，不适合每秒大量消息。</li>
+    <li><strong>用户关掉网页后还要弹窗</strong>：页面打开时才能收到。手机系统推送、短信、邮件要另外接。</li>
+  </ul>
+</section>
+
+<section class="guide-section" id="start">
+  <h2>开始用</h2>
+  <ol class="flow-steps">
+    <li><strong>启动 NATS</strong><span>它负责在网关之间传递和保存消息，是唯一要另外部署的东西。第 5 级开始要加 <code>-js</code>。</span></li>
+    <li><strong>告诉 LiteGate 怎么连</strong><span>在插件配置里写上 NATS 地址。</span></li>
+    <li><strong>复制<a href="#level-1">第 1 级配置</a></strong><span>启动 LiteGate 后，先在本机终端运行 <code>curl -N http://127.0.0.1:18085/events</code>，保持连接，再用另一个终端发送示例请求。</span></li>
+  </ol>
+  <div class="level-code">
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">启动 NATS</span></div>
+<pre><span class="t">$</span> nats-server -js -sd ./nats-data</pre>
+      </div>
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>plugin-config.yaml<span class="label">在 config.yaml 里用 plugin_config.path 指向它</span></div>
+<pre><span class="k">plugins</span>:
+  <span class="k">nats</span>:
+    <span class="k">connections</span>:
+      <span class="k">default</span>: { <span class="k">servers</span>: <span class="s">"nats://127.0.0.1:4222"</span> }
+<span class="k">shared</span>:
+  <span class="k">notify_ack_secret</span>: <span class="s">"换成至少 32 字节的随机值"</span>  <span class="c"># 第 6 级用</span></pre>
+      </div>
+  </div>
+  <ul class="more">
+    <li><a href="docs/zh-cn/user/09-advanced/event-notification.md"><span class="lvl l1">入门</span>事件通知指南：完整接入步骤</a></li>
+    <li><a href="docs/zh-cn/nats_deployment_guide.md"><span class="lvl l1">入门</span>部署 NATS，含账号权限</a></li>
+    <li><a href="docs/zh-cn/user/09-advanced/notify-jwt-integration.md"><span class="lvl l2">进阶</span>JWT 登录与租户隔离</a></li>
+    <li><a href="docs/zh-cn/user/04-actions/nats-events.md"><span class="lvl l2">进阶</span>离线消息与应用确认</a></li>
+  </ul>
+</section>
+
+</div>
+</div>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <a class="brand" href="index.html"><span class="brand-mark">L</span>LiteGate</a>
+      <p class="note">单一二进制的 HTTP / TCP 网关。本站由 LiteGate 托管。</p>
+    </div>
+    <div>
+      <h4>了解</h4>
+      <ul>
+        <li><a href="index.html">首页</a></li>
+        <li><a href="features.html">完整功能列表</a></li>
+        <li><a href="notify.html">企业通知</a></li>
+        <li><a href="ids.html">多租户 IDS</a></li>
+        <li><a href="ecosystem.html">Lite 生态</a></li>
+        <li><a href="https://github.com/jamesleeon/LiteGate/blob/master/CHANGELOG.md">Changelog</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>文档</h4>
+      <ul>
+        <li><a href="docs/zh-cn/">文档首页</a></li>
+        <li><a href="docs/zh-cn/user/cookbook/README.md">Cookbook 案例集</a></li>
+        <li><a href="docs/zh-cn/user/11-troubleshooting/faq.md">常见问题</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>社区</h4>
+      <ul>
+        <li><a href="https://github.com/jamesleeon/LiteGate">GitHub</a></li>
+        <li><a href="https://github.com/jamesleeon/LiteGate/issues">Issues</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

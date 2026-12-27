@@ -24,6 +24,7 @@
 <a href="index.html">首页</a>
 <a href="guide.html">场景指南</a>
 <a href="features.html" aria-current="page">功能列表</a>
+<a href="notify.html">通知</a>
 <a href="ids.html">IDS</a>
 <a href="ecosystem.html">生态</a>
 <a href="docs/zh-cn/">文档</a>
@@ -91,7 +92,7 @@
 <a href="#discovery">服务发现与容器平台</a>
 <a href="#network">四层代理与跨网络连接</a>
 <a href="#operations">配置、观测与运维</a>
-<a href="#extensions">事件与插件</a>
+<a href="#extensions">企业通知与插件</a>
 </nav>
 <a class="back-top" href="#content">回到顶部 ↑</a>
 </aside>
@@ -542,16 +543,30 @@
 </section>
 <section class="feature-section" id="extensions">
 <div class="category-head">
-<h2>事件与插件</h2>
-<p>区分已有实现与可扩展接口。</p>
+<h2>企业通知与插件</h2>
+<p>一条 HTTP POST 通知到指定的人；不够用时用 Go 插件扩展。</p>
 </div>
 <div class="feature-grid">
 <article class="feature">
 <div class="feature-title">
-<h3>NATS 与 SSE 事件通知</h3>
+<h3>实时通知</h3>
 <span class="badge">默认插件</span>
 </div>
-<p>提供 NATS action、通知传输和浏览器 SSE 订阅，包含订阅配额与慢客户端处理。默认编入，可通过 nonats 标签移除；需要配置 NATS 服务。</p>
+<p>业务系统发一条 HTTP POST，在线用户的浏览器通过 SSE 立即收到。心跳、重连、多节点广播和慢客户端由网关处理。需要部署 NATS 服务。</p>
+</article>
+<article class="feature">
+<div class="feature-title">
+<h3>离线补收与应用确认</h3>
+<span class="badge">默认插件</span>
+</div>
+<p>用户离线期间的消息默认保留 7 天，上线后按顺序补收；应用确认后才投递下一条，未确认的会重投。需要 NATS 开启 JetStream。</p>
+</article>
+<article class="feature">
+<div class="feature-title">
+<h3>按租户和用户投递</h3>
+<span class="badge">默认插件</span>
+</div>
+<p>收件范围由已验证的 JWT 身份决定，可以发给某个用户、整个租户或所有人，客户端改参数也不能订阅别人的消息。</p>
 </article>
 <article class="feature">
 <div class="feature-title">

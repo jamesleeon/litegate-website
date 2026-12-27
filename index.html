@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LiteGate · 一个程序管好所有服务的入口</title>
-<meta name="description" content="LiteGate 是单一二进制的 HTTP / TCP 网关：几行 YAML 发布网站和 API，自动 HTTPS，服务注册即上线，内网服务安全发布到公网，内置事件推送。开源，MIT 协议。">
+<meta name="description" content="LiteGate 是单一二进制的 HTTP / TCP 网关：几行 YAML 发布网站和 API，自动 HTTPS，服务注册即上线，内网服务安全发布到公网，内置企业通知。开源，MIT 协议。">
 <link rel="alternate" hreflang="en" href="en/index.html">
 <link rel="alternate" hreflang="zh-CN" href="index.html">
 <link rel="stylesheet" href="style.css">
@@ -23,6 +23,7 @@
       <a href="#quickstart">快速开始</a>
       <a href="guide.html">场景指南</a>
       <a href="features.html">功能列表</a>
+      <a href="notify.html">通知</a>
       <a href="ids.html">IDS</a>
       <a href="ecosystem.html">生态</a>
       <a href="docs/zh-cn/">文档</a>
@@ -77,7 +78,7 @@
       <div class="replace-item"><s>Certbot + 定时任务</s><strong>自动证书</strong><span>申请、续期、泛域名</span></div>
       <div class="replace-item"><s>Traefik 标签</s><strong>服务发现</strong><span>Docker / K8s / Consul</span></div>
       <div class="replace-item"><s>frp / 跳板机</s><strong>跨网络连接</strong><span>内网发布、远程访问数据库</span></div>
-      <div class="replace-item"><s>MQTT / WebSocket 服务</s><strong>实时推送</strong><span>HTTP 发布，SSE 订阅</span></div>
+      <div class="replace-item"><s>MQTT / WebSocket 服务</s><strong>企业通知</strong><span>实时推送、离线补收、应用确认</span></div>
     </div>
     <p class="replace-note">用得到哪块开哪块：只想托管一个网站，也只需要三行配置。</p>
   </div>
@@ -164,14 +165,14 @@
         <span class="go">怎么做</span>
       </a>
 
-      <a class="card scenario" href="guide.html#notify" data-animate>
+      <a class="card scenario" href="notify.html" data-animate>
         <span class="who">业务系统</span>
-        <h3>给浏览器推送实时消息</h3>
-        <p>后端 HTTP POST 一条消息，浏览器通过 SSE 收到，不用另搭推送服务。</p>
+        <h3>给指定的用户发通知</h3>
+        <p>后端 POST 一条消息，在线立即收到，离线上线后补收，按租户和用户隔离。</p>
         <div class="code-window"><pre><span class="p">/notify</span>:
-  <span class="k">publish</span>: <span class="s">notify.{header.key}</span>
-<span class="p">/events</span>:
-  <span class="k">subscribe</span>: <span class="s">notify.config</span></pre></div>
+  <span class="k">publish</span>: <span class="s">notify.user.{body.user_id}</span>
+<span class="p">/events</span>:  <span class="c"># 收件人来自 JWT 身份</span>
+  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.subscriber}</span></pre></div>
         <span class="go">怎么做</span>
       </a>
 
@@ -189,8 +190,65 @@
   </div>
 </section>
 
+<!-- ── Notify ── -->
+<section id="notify">
+  <div class="wrap">
+    <div class="split" data-animate>
+      <div>
+        <p class="kicker">企业通知 · Notify</p>
+        <h2>一条 HTTP POST，通知到该收到的人</h2>
+        <p>审批结果、工单提醒、任务完成、配置变更，几乎每个企业应用都要通知用户。以前要用 MQTT 或 WebSocket 自己搭一套，还要管连接、离线和权限；现在这些由网关处理，业务只管发一个请求。</p>
+        <ol class="flow-steps">
+          <li><strong>在线，立即收到</strong><span>网关通过 SSE 推送到浏览器，心跳、断线重连和多节点广播都不用业务管。</span></li>
+          <li><strong>离线，上线后补收</strong><span>消息默认保留 7 天，每个用户有自己的进度，回来后从断开的地方继续。</span></li>
+          <li><strong>重要消息，要应用确认</strong><span>应用处理完再确认，没确认的会重新投递。</span></li>
+          <li><strong>谁能收到，由身份决定</strong><span>租户和用户来自网关验证过的 JWT，改请求参数也收不到别人的消息。</span></li>
+        </ol>
+        <p class="result-line">需要另外部署一个 NATS 服务，不用写推送服务。</p>
+        <a class="card-link" href="notify.html">从简单到复杂，看看能做什么</a>
+      </div>
+      <div class="code-stack">
+        <div class="code-window">
+          <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/notify.yaml<span class="label">全部配置</span></div>
+<pre><span class="p">/notify</span>:            <span class="c"># 后端调用</span>
+  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">10.0.0.0/8</span>] }
+  <span class="k">publish</span>: <span class="s">notify.user.{body.tenant_id}.{body.user_id}</span>
+  <span class="k">offline</span>: <span class="s">true</span>
+<span class="p">/events</span>:            <span class="c"># 浏览器订阅</span>
+  <span class="k">auth</span>:
+    <span class="k">type</span>: <span class="s">jwt</span>
+    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span>
+    <span class="k">token_from</span>: [<span class="s">cookie:lg_token</span>]
+    <span class="k">subject_claim</span>: <span class="s">user_id</span>
+    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span>
+  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.tenant}.{auth.subscriber}</span>
+  <span class="k">offline</span>: <span class="s">auth.subscriber</span></pre>
+        </div>
+        <div class="code-window terminal">
+          <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">任何语言都能发</span></div>
+<pre><span class="t">$</span> curl -X POST https://app.example.com/notify \
+    -H "Content-Type: application/json" \
+    -d '{"tenant_id":"acme","user_id":"u1",
+         "type":"order.approved","key":"SO-1001"}'</pre>
+        </div>
+        <div class="code-window">
+          <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>app.js<span class="label">浏览器</span></div>
+<pre><span class="k">import</span> { subscribeReliable } <span class="k">from</span> <span class="s">'./browser-client.js'</span>
+
+subscribeReliable({
+  url: <span class="s">'/events'</span>,
+  resync: () =&gt; reloadAll(),        <span class="c">// 连上先刷新</span>
+  handle: msg =&gt; showNotice(msg),   <span class="c">// 处理完自动确认</span>
+  onError: console.error
+})</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ── AI / MCP ── -->
-<section id="ai">
+<section id="ai" class="alt">
   <div class="wrap">
     <div class="split" data-animate>
       <div>
@@ -228,7 +286,7 @@
 </section>
 
 <!-- ── 开箱即用的观测 ── -->
-<section id="observe" class="alt">
+<section id="observe">
   <div class="wrap">
     <div class="section-head" data-animate>
       <p class="kicker">开箱即用</p>
@@ -268,7 +326,7 @@
 </section>
 
 <!-- ── 为什么选它 ── -->
-<section id="why">
+<section id="why" class="alt">
   <div class="wrap">
     <div class="section-head" data-animate>
       <p class="kicker">为什么选 LiteGate</p>
@@ -426,6 +484,7 @@
       <ul>
         <li><a href="guide.html">场景指南</a></li>
         <li><a href="features.html">完整功能列表</a></li>
+        <li><a href="notify.html">企业通知</a></li>
         <li><a href="ids.html">多租户 IDS</a></li>
         <li><a href="ecosystem.html">Lite 生态</a></li>
         <li><a href="https://github.com/jamesleeon/LiteGate/blob/master/ROADMAP.md">Roadmap</a></li>

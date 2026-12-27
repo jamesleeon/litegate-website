@@ -386,11 +386,11 @@ footer{margin-top:64px;color:var(--muted);font-size:13px;border-top:1px solid va
   <h3>可靠性与运维</h3>
   <div class="grid g3">
     <div class="card"><h4 style="margin:0 0 6px;font-size:15px">连接管理</h4><p style="margin:0;font-size:14px;color:var(--muted)">懒连接；按配置指纹热更新，先建后断；引用计数优雅 Drain。publish 模式每个逻辑连接最多 8 条独占发布连接。</p></div>
-    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">在途背压</h4><p style="margin:0;font-size:14px;color:var(--muted)"><code>max_in_flight</code> 按站点 + 路由 + 配置分组计数，超限立即 503，防止洪峰压垮下游。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">在途背压</h4><p style="margin:0;font-size:14px;color:var(--muted)"><code>max_in_flight</code> 按站点 + 路由 + 配置分组计数，超限立即 429，防止洪峰压垮下游。</p></div>
     <div class="card"><h4 style="margin:0 0 6px;font-size:15px">超时语义分离</h4><p style="margin:0;font-size:14px;color:var(--muted)"><code>publish_timeout</code> 只约束网关自己的发送，永远不会写成消息的 deadline，避免排队的可靠消息被误判过期。</p></div>
     <div class="card"><h4 style="margin:0 0 6px;font-size:15px">Stream 兜底与自愈</h4><p style="margin:0;font-size:14px;color:var(--muted)"><code>create_if_absent</code> 只建不改；发布时发现流被删会失效缓存并自愈一次。</p></div>
     <div class="card"><h4 style="margin:0 0 6px;font-size:15px">防串包</h4><p style="margin:0;font-size:14px;color:var(--muted)">回复若带 Request-Id 必须与请求一致，否则 502；响应完整校验后才提交 WriteHeader，不会写出半截响应。</p></div>
-    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">可诊断的错误</h4><p style="margin:0;font-size:14px;color:var(--muted)">同样是 503，指标 <code>result</code> 能区分 no_responders（没消费者）、unavailable（连不上 NATS）、rejected（消费者满）。</p></div>
+    <div class="card"><h4 style="margin:0 0 6px;font-size:15px">可诊断的错误</h4><p style="margin:0;font-size:14px;color:var(--muted)">同样是 503，指标 <code>result</code> 能区分 no_responders（没消费者）、unavailable（连不上 NATS）；网关自身限流是 429，对应 rejected。</p></div>
   </div>
 </section>
 

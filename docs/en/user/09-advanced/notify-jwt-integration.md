@@ -56,7 +56,7 @@ Configure authentication separately for the publishing route:
     secret: env://NOTIFY_PUBLISH_JWT_SECRET
     token_from: [header]
     issuer: trusted-notify-publisher
-    audience: litegate-notify
+    audience: [litegate-notify]
   publish: notify.{body.tenant_id}.workorder
   offline: true
 ```

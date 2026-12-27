@@ -55,6 +55,8 @@ HTTP 请求 → NATS Request(subject, msg, timeout) → 等待 Reply → 转换�
 - 基于 **Core NATS**,语义为**至多一次(at-most-once)**、不持久化
 - 使用 HTTP 请求的 Context 作为上限:**客户端断开会立即取消等待**
 - **网关不做任何自动重试** —— 避免有副作用的业务被执行两次
+- **建流失败会短暂缓存**：`create_if_absent` 配置无效或请求超过 `max_payload` 时返回 `502`，5 秒内不重复建流；修改配置后立即重试
+- **断线时不缓存**：网关检测到断线后，重连期间的请求立即返回 `503`，恢复后不会补发。断线瞬间已发出的请求仍可能被执行，消费者应检查 `LiteGate-Deadline` 并做幂等
 - 响应在完全校验通过后才提交 `WriteHeader`,不会写出半截响应
 
 **适用**:查询、校验、耗时较短且可容忍失败重试的事务。
@@ -167,6 +169,8 @@ SDK 默认对网络错误与 429/502/503/504 重试 2 次;未指定幂等键时�
 | `jetstream_cancel_schedule` | `200`，已确认按调度 Subject 清理 | Stream 查询和 purge API、Reply inbox |
 | `subscribe` | SSE 握手完成，后续接收在线事件 | 订阅业务 Subject |
 | `jetstream_subscribe` / `jetstream_ack` | 客户端处理 SSE 事件后确认，ACK 成功返回 `204` | Stream/Consumer API、拉取和 ACK、租约 KV 及 Reply inbox，详见[可靠事件通知](user/04-actions/nats-events.md) |
+
+各模式可直接复制的权限配置见[部署指南第 6 节](nats_deployment_guide.md#6-生产加固清单)。
 
 冷启动和故障切换时，请把初次连接耗时计入请求预算。发布去重依赖稳定的站点和路由名。升级自按路径前缀生成去重 ID 的版本、混跑新旧节点或重命名路由时，需要由业务侧处理跨版本重试的重复投递。
 
@@ -281,6 +285,8 @@ plugins:
 | `idempotency_header` | 空(默认优先认 `Idempotency-Key` 再认 `X-Request-Id`) | 自定义提取客户端幂等键的 Header 名(如 `x-msg-id` / `X-Order-Id`)。配置后自动放行透传至 NATS Headers 并用于生成 `Nats-Msg-Id` 进行去重 |
 | `headers_whitelist` | 空 | 追加到默认白名单之上 |
 
+顶层、`stream` 和 `create_if_absent` 中的未知字段会被忽略，加载时在日志输出 `unknown nats option` 警告；`sse`、`schedule`、`reliable` 中的未知字段会导致加载失败。`create_if_absent.subjects` 未覆盖静态 `subject`，或 `duplicates` 大于 `max_age` 时也会警告。
+
 ```yaml
 site: api.example.com
 routes:
@@ -376,6 +382,7 @@ action:
 |---|---|
 | `path.N` | 匹配路由前缀之后的第 N 段(从 1 起)。路由 `/nats` 下 `POST /nats/orders_created` 取 `path.1` = `orders_created`。前缀只在路径段边界匹配 |
 | `auth.tenant` | 网关**已验证**的租户(需 `X-Lito-Verified: true`,客户端自带的 `X-Tenant-ID` 不认)。取不到返回 `403` |
+| `auth.subscriber` | 网关**已验证**的订阅者身份(如 JWT 的 `subject_claim`)。取不到返回 `403` |
 | `auth.site` | 请求匹配的配置站点名。取不到返回 `403` |
 
 当站点名不符合所在字段的格式时，`subject_template`、`subject_from: auth.site` 和 `schedule.key_from: auth.site` 都使用 `~` 加站点名 UTF-8 字节的 SHA-256 小写十六进制值。各字段继续保留原本接受的值，例如 `subject_from` 会保留 `api.example.com` 的多个层级，而模板和调度键会将它编码为单段。`subject_allowlist` 匹配解析后的 Subject，预约和取消使用相同的站点键。
@@ -398,11 +405,24 @@ subject_allowlist: [order_created]
 | 正常 Reply | 使用 `LiteGate-Http-Status`,缺省 `200` |
 | 无消费者(No Responders) | `503` |
 | 等待 Reply 超时 / Publish Flush 超时 | `504` |
-| 连接不可用 / 连接配置缺失 | `503` |
+| 连接不可用（含重连期间）/ 连接配置缺失 | `503`，重连期间立即返回 |
 | 回复格式非法(状态码越界、`request_id` 不匹配、JSON 版本错、Base64 解码失败) | `502` |
 | 请求体超过 `max_request_body` 或封装后的消息超过 NATS `max_payload` | `413` |
 | 在途并发超过 `max_in_flight` | `429` |
 | 客户端主动断开 | 终止等待,不写响应 |
+
+**重试策略**
+
+| 结果 | 后端是否可能已执行 | 调用方怎么做 |
+|---|---|---|
+| `429`，`503` 且 `result="no_responders"` | 否 | 退避后重试 |
+| `503` 且 `result="unavailable"` | 通常没有：断线被检测到后，请求在发送前就被拒绝。断线瞬间已发出的请求例外 | 退避后重试，写操作沿用原幂等键 |
+| `504` | **可能已执行**，只是没等到应答 | 写操作只能用原幂等键重试，没有幂等键时先查询结果 |
+
+- `jetstream_publish`：重试沿用同一个 `Idempotency-Key`，在 Stream 的 `duplicates` 窗口内不会重复入队。超出窗口后靠消费端幂等。
+- `request`：网关不去重，每次重试的 `LiteGate-Request-Id` 都不同。写操作应在请求体或白名单 Header 中携带业务幂等键，由消费者去重。
+- `publish`：没有去重，只用于可以重复或丢失的消息。
+- 退避的总时长应超过 `reconnect_wait`（默认 1 秒），否则重试会全部落在同一次重连期间。`pkg/natspub` 默认重试 2 次，最长共退避 0.6 秒，需要跨越 NATS 重连时用 `natspub.WithRetry` 调大。
 
 流式响应提交前，插件把 HTTP 错误交给网关 Executor 统一渲染，路由的 `on_error` 可以接管。
 
@@ -538,7 +558,7 @@ result="rejected"        ← max_in_flight 耗尽，HTTP 429
 ## 10. 当前状态
 
 - 实现位置:`internal/plugins/nats/`(树内插件)
-- 注册方式:`cmd/litegate/plugins.go` 默认注册，标准发行版直接携带 NATS Action，无需 `-tags nats`
+- 注册方式:`cmd/litegate/plugins_nats.go` 默认注册，标准发行版直接携带 NATS Action，无需 `-tags nats`
 - 自检:`litegate plugins list` 会列出 `action nats`,可确认二进制是否带了该插件
 - 连接策略:**懒连接** —— 编译但未配置 NATS 路由时不会主动连接
 - 连接热更新采用 make-before-break，新连接建立成功后才切换。Action 退役时主动结束该代 SSE，普通在途请求可继续使用旧连接，退出后再清理连接池

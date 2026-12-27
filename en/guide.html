@@ -21,6 +21,7 @@
       <a href="index.html">Home</a>
       <a href="guide.html" aria-current="page">Guide</a>
       <a href="features.html">Features</a>
+      <a href="notify.html">Notify</a>
       <a href="ids.html">IDS</a>
       <a href="ecosystem.html">Ecosystem</a>
       <a href="../docs/en/">Docs</a>
@@ -57,7 +58,7 @@
     <li><a href="#remote-access">Reach remote databases</a></li>
     <li><a href="#certs">Certificates and HTTPS</a></li>
     <li><a href="#security">Login and protection</a></li>
-    <li><a href="#notify">Real-time push</a></li>
+    <li><a href="#notify">Business notifications</a></li>
     <li><a href="#l4">TCP / UDP and port 443</a></li>
     <li><a href="#ops">Status page and production</a></li>
     <li><a href="#saas">Multi-tenant SaaS</a></li>
@@ -497,14 +498,15 @@
 <!-- ═══ 8. Notify ═══ -->
 <section class="guide-section" id="notify">
   <p class="kicker">Use case 8 · Notify Hub</p>
-  <h2>Push real-time messages to browsers</h2>
+  <h2>Notify the right people</h2>
   <ul class="fit">
-    <li>Configuration changes, finished jobs or ticket alerts must reach the frontend or other services right away</li>
+    <li>Approvals, ticket alerts or finished jobs must reach a specific user or tenant</li>
+    <li>Messages must survive a user being offline, and important ones need acknowledgment</li>
     <li>You do not want to run MQTT, or write a WebSocket service and maintain a connection table</li>
     <li>Several gateways and backend instances all need the same message</li>
   </ul>
 
-  <h3>Minimal configuration: two routes</h3>
+  <h3>Get it running: live notifications in two routes</h3>
   <div class="split">
     <div class="code-window">
       <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml</div>
@@ -550,10 +552,44 @@ events.onmessage = e =&gt; reload(JSON.parse(e.data))</pre>
       </div>
     </div>
   </div>
-  <p>The gateway fans messages out to every node through NATS. Push, heartbeats and reconnects are handled by the gateway, so backends stay stateless HTTP services. The example shows live notifications; protect publishing and subscribing with JWT, Forward Auth and similar. For per-message delivery, turn on JetStream offline messages.</p>
+  <p>The gateway fans messages out to every node through NATS. Push, heartbeats and reconnects are handled by the gateway, so backends stay stateless HTTP services. The example above has no authentication and is only for a first run. Set up identity as shown below before real use.</p>
+
+  <h3>Reach one person, even when offline</h3>
+  <p>The recipient is part of the subject. The publisher names the tenant and user in the body; the subscriber's tenant and user come only from the JWT the gateway has verified. With <code>offline</code>, a message is kept until the user returns and acknowledges it.</p>
+  <div class="split">
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">delivery by identity</span></div>
+<pre><span class="p">/notify</span>:            <span class="c"># called by your backend</span>
+  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">10.0.0.0/8</span>] }
+  <span class="k">publish</span>: <span class="s">notify.user.{body.tenant_id}.{body.user_id}</span>
+  <span class="k">offline</span>: <span class="s">true</span>
+<span class="p">/events</span>:            <span class="c"># browsers subscribe</span>
+  <span class="k">auth</span>:
+    <span class="k">type</span>: <span class="s">jwt</span>
+    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span>
+    <span class="k">token_from</span>: [<span class="s">cookie:lg_token</span>]
+    <span class="k">subject_claim</span>: <span class="s">user_id</span>
+    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span>
+  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.tenant}.{auth.subscriber}</span>
+  <span class="k">offline</span>: <span class="s">auth.subscriber</span></pre>
+    </div>
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>app.js<span class="label">reliable client</span></div>
+<pre><span class="k">import</span> { subscribeReliable } <span class="k">from</span> <span class="s">'./browser-client.js'</span>
+
+subscribeReliable({
+  url: <span class="s">'/events'</span>,
+  resync: () =&gt; reloadAll(),        <span class="c">// refresh on connect</span>
+  handle: msg =&gt; showNotice(msg),   <span class="c">// then acknowledged</span>
+  onError: console.error
+})</pre>
+    </div>
+  </div>
+  <p>To reach a whole tenant, use <code>notify.tenant.{auth.tenant}</code>. To reach everyone, use a fixed subject such as <code>notify.all</code>. Offline messages are kept from a user's first subscription onward. A user has one active offline subscription at a time, so use live notifications when every open tab must receive the message.</p>
 
   <h3>Read more</h3>
   <ul class="more">
+    <li><a href="notify.html"><span class="lvl l1">Start</span>What notifications can do, simple to advanced</a></li>
     <li><a href="../docs/en/user/09-advanced/event-notification.md"><span class="lvl l1">Start</span>Event notifications</a></li>
     <li><a href="../docs/en/nats_deployment_guide.md"><span class="lvl l1">Start</span>NATS integration deployment</a></li>
     <li><a href="../docs/en/user/09-advanced/notify-jwt-integration.md"><span class="lvl l2">More</span>JWT integration and limits</a></li>

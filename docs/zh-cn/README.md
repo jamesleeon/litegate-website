@@ -55,10 +55,10 @@ LiteGate 是单一二进制的 HTTP / TCP 网关：放在网站、API 和内网�
 - 入门：[认证方式总览](user/05-middleware/authentication.md) · [Basic Auth](user/05-middleware/basic-auth.md) · [IP 限制](user/05-middleware/ip-restriction.md) · [限流](user/05-middleware/rate-limit.md)
 - 进阶：[OIDC / OAuth2](user/05-middleware/oidc.md) · [Authentik 样例](user/05-middleware/authentik.md) · [OAuth 单回调地址](user/09-advanced/oauth-single-callback.md) · [Forward Auth](user/05-middleware/forward-auth.md) · [Remote Auth](user/05-middleware/remote-auth.md) · [WAF](user/05-middleware/waf.md) · [扫描防护](user/05-middleware/scan-protection.md) · [CSRF](user/05-middleware/csrf.md) · [CORS](user/05-middleware/cors.md) · [带宽限制](user/05-middleware/bandwidth.md) · [压缩](user/05-middleware/compression.md)
 
-### 实时消息推送
+### 企业通知：实时推送、离线补收、应用确认
 
-- 入门：[事件通知指南](user/09-advanced/event-notification.md) · [NATS 消息总线架构](nats_architecture.md) · [NATS 联动部署](nats_deployment_guide.md)
-- 进阶：[JWT 鉴权与限制](user/09-advanced/notify-jwt-integration.md) · [可靠事件通知](user/04-actions/nats-events.md) · [NATS SSE](user/04-actions/nats-sse.md) · [NATS 能力与责任边界](nats_capability_matrix.md)
+- 入门：[事件通知指南（从这里开始）](user/09-advanced/event-notification.md) · [部署 NATS](nats_deployment_guide.md)
+- 进阶：[离线消息与应用确认](user/04-actions/nats-events.md) · [JWT 鉴权与租户隔离](user/09-advanced/notify-jwt-integration.md) · [NATS 消息总线架构](nats_architecture.md) · [NATS SSE](user/04-actions/nats-sse.md) · [NATS 能力与责任边界](nats_capability_matrix.md)
 
 ### TCP / UDP 与共用 443
 

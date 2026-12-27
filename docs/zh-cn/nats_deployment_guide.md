@@ -189,7 +189,7 @@ CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o bin/litegate ./cmd/litegat
 
 ```
 KIND             NAME                             VERSION        API
-action           nats                             -              -
+action           nats                             1.0.0          v1
 ```
 
 Docker 构建:
@@ -261,7 +261,7 @@ NATS 尚未开鉴权,所以这里不需要 `user`/`password`。加了鉴权之�
 
 - 多个地址用**逗号分隔**写在一个字符串里:`"nats://a:4222,nats://b:4222"`
 - `servers` 缺失时**直接报错**,不会静默回退到 localhost
-- NATS 启用 TLS 时,`servers` 写 `tls://host:4222`,并可配下列键(文件在拨号时读取,证书轮换需重启或改动连接配置触发重连):
+- NATS 启用 TLS 时,`servers` 写 `tls://host:4222`,并可配下列键(CA 文件在建立连接时读取,更换 CA 需重启或改动连接配置;客户端证书见下表):
 
   | 键 | 说明 |
   |---|---|
@@ -477,9 +477,11 @@ curl -s http://127.0.0.1:9101/metrics | grep 'consumer_messages_total'
 | 现象 | `result` | 原因 | 处理 |
 |---|---|---|---|
 | 503 | `no_responders` | 没有消费者订阅该 subject | 查消费者是否在跑、subject 是否拼错 |
-| 503 | `unavailable` | 网关连不上 NATS | 查 4222 连通、账号密码、防火墙 |
+| 503 | `unavailable` | 网关连不上 NATS，或正在重连 | 查 4222 连通、账号密码、防火墙 |
 | 429 | `rejected` | 在途超过 `max_in_flight` | 加消费者实例或调大上限 |
 | 504 | `timeout` | 消费者 5s 内没回复 | 看消费者的 `queue_wait` 与 `handler_duration` |
+| 间歇性 504(`jetstream_publish`) | `timeout` | 账号缺少 Stream 查询权限 | 按第 6 节补 `$JS.API.STREAM.INFO.<Stream>` |
+| 限流或建流没生效 | — | 配置项拼错 | 加载日志中查 `unknown nats option` |
 | 502 | `bad_reply` | 回复格式非法 | 状态码必须 200–599;`request_id` 必须一致 |
 | 502 | `error` | 其他上游错误，例如 Stream 缺失、发布权限拒绝、TLS 握手失败 | 查网关日志和 NATS 配置 |
 | 413 | `too_large` | 请求体或封装后的 NATS 消息超限 | 检查 `max_request_body` 和 `max_payload`，为 Headers 和 JSON/Base64 封装留余量 |
@@ -540,9 +542,9 @@ authorization {
     {
       # 网关:只能往 demo.* 发布,以及使用应答 inbox
       user: litegate
-      password: "$LITEGATE_NATS_PASSWORD"
+      password: $LITEGATE_NATS_PASSWORD
       permissions: {
-        publish:   { allow: ["demo.>", "_INBOX.>"] }
+        publish:   { allow: ["demo.>"] }
         # 请求-应答需要网关能收到自己 inbox 的回复
         subscribe: { allow: ["_INBOX.>"] }
       }
@@ -550,7 +552,7 @@ authorization {
     {
       # 消费者:只能订阅 demo.*,并回复到 inbox
       user: consumer
-      password: "$CONSUMER_NATS_PASSWORD"
+      password: $CONSUMER_NATS_PASSWORD
       permissions: {
         subscribe: { allow: ["demo.>", "_INBOX.>"] }
         publish:   { allow: ["_INBOX.>", "$JS.ACK.>"] }
@@ -559,6 +561,29 @@ authorization {
   ]
 }
 ```
+
+> ⚠️ **`$变量` 不能加引号。** `"$LITEGATE_NATS_PASSWORD"` 会被 NATS 当成普通字符串,真实密码就变成这串字面量。变量要在 NATS 进程的环境中提供,例如在 `nats.service` 的 `[Service]` 下加 `EnvironmentFile=/etc/nats/nats.env`(权限 `0600`);变量缺失时 NATS 拒绝启动。密码建议只用字母和数字,并以字母开头。
+
+上面的网关权限只够 `request`、`publish` 和不写 `stream.name` 的 `jetstream_publish`。用到 Stream 时按需增加,下例的 Stream 名为 `DEMO`:
+
+```hocon
+      permissions: {
+        publish: { allow: [
+        "demo.>",
+        # jetstream_publish 配了 stream.name:查询;create_if_absent:创建;取消调度:清理
+        "$JS.API.STREAM.INFO.DEMO", "$JS.API.STREAM.CREATE.DEMO", "$JS.API.STREAM.PURGE.DEMO",
+        # 以下仅 jetstream_subscribe / jetstream_ack 需要
+        "$JS.API.INFO", "$JS.API.CONSUMER.INFO.DEMO.*", "$JS.API.CONSUMER.CREATE.DEMO.>",
+        "$JS.API.CONSUMER.DURABLE.CREATE.DEMO.*", "$JS.API.CONSUMER.MSG.NEXT.DEMO.*", "$JS.ACK.DEMO.>",
+        "$JS.API.STREAM.INFO.KV_LITEGATE_EVENT_LEASES", "$JS.API.STREAM.CREATE.KV_LITEGATE_EVENT_LEASES",
+        "$JS.API.DIRECT.GET.KV_LITEGATE_EVENT_LEASES.>", "$KV.LITEGATE_EVENT_LEASES.>"
+        ] }
+        # 用 mode: subscribe 推送在线事件时,才需要业务 subject 的订阅权限
+        subscribe: { allow: ["_INBOX.>", "demo.>"] }
+      }
+```
+
+> ⚠️ 配了 `stream.name` 却没有 `$JS.API.STREAM.INFO.<Stream>` 权限时,查询不会得到应答:首个发布等满 `publish_timeout` 后返回 `504`,随后约 5 秒内的发布又正常,如此反复。看到这种间歇性 `504` 先查权限,网关日志中会有 `failed to query nats stream info`。
 
 > ⚠️ **`$JS.ACK.>` 是 JetStream 消费者确认消息的必备 publish 权限。** 漏了会让 Ack/Nak 全部失败,表现为**消息无限重投** —— 这个症状很难往权限上联想。只用同步模式时可以省略。
 

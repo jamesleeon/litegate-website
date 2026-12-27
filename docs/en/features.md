@@ -21,7 +21,7 @@ This page describes current repository implementations, reviewed on 2026-10-30. 
 | Explain a plugin verdict and final backend | Trace route, reasons, filters, fallback, limits, attempts and final response by Trace ID | Real requests and Dashboard Logs; [IDS decision traces](ids-observability.md) |
 | Publish services from a private network | Connect nodes dial out to a public gateway; TLS keys can remain private | Public gateway and private Connect node; [Connect](user/09-advanced/connect.md) |
 | Reach private databases, Redis or SSH locally | Forward maps approved remote TCP assets to local ports | Local client, server-side targets and token; [Database access](database-proxy-solution.md) |
-| Push browser events and reliable notifications | HTTP-to-NATS, NATS-to-SSE and scoped JetStream ACK/redelivery flows | Compiled NATS plugin and external broker; [NATS capabilities](nats_capability_matrix.md) |
+| Notify a specific user or tenant | One HTTP POST; live push over SSE, offline catch-up, application acknowledgment and redelivery | Compiled NATS plugin and external broker; [NATS capabilities](nats_capability_matrix.md) |
 
 ## Relate it to familiar gateway workloads
 
@@ -135,7 +135,9 @@ Connect publishes private services through outbound connections to a public gate
 
 References: [Connect](user/09-advanced/connect.md), [Connect scenarios](user/09-advanced/connect-scenarios.md), [Forward comparison](forward-vs-forward-proxy.md), [Database access](database-proxy-solution.md), [Connect CLI/HTTP](user/09-advanced/connect-cli-http.md).
 
-## 9. NATS and real-time events
+## 9. Business notifications and NATS
+
+Your backend sends one HTTP POST. Online users receive it at once, offline users catch up when they return, and verified tenant and user identity decides who receives it. Start with the [notification guide](user/09-advanced/event-notification.md).
 
 HTTP-to-NATS request/reply, Core publish and JetStream publish; browser SSE subscriptions, JWT authentication and constrained subject templates. Reliable delivery includes durable consumers, offline delivery, explicit ACK/redelivery, publish idempotency keys, scheduled delivery/cancellation. Plugins can subscribe to declared subjects and perform cache updates/Resync.
 

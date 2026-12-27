@@ -20,6 +20,7 @@
       <a href="index.html">首页</a>
       <a href="guide.html" aria-current="page">场景指南</a>
       <a href="features.html">功能列表</a>
+      <a href="notify.html">通知</a>
       <a href="ids.html">IDS</a>
       <a href="ecosystem.html">生态</a>
       <a href="docs/zh-cn/">文档</a>
@@ -56,7 +57,7 @@
     <li><a href="#remote-access">远程访问数据库</a></li>
     <li><a href="#certs">证书与 HTTPS</a></li>
     <li><a href="#security">登录与安全防护</a></li>
-    <li><a href="#notify">实时消息推送</a></li>
+    <li><a href="#notify">企业通知</a></li>
     <li><a href="#l4">TCP / UDP 与共用 443</a></li>
     <li><a href="#ops">状态页与生产部署</a></li>
     <li><a href="#saas">多租户 SaaS</a></li>
@@ -496,14 +497,15 @@
 <!-- ═══ 8. Notify ═══ -->
 <section class="guide-section" id="notify">
   <p class="kicker">场景 8 · Notify Hub</p>
-  <h2>给浏览器推送实时消息</h2>
+  <h2>给指定的人发通知</h2>
   <ul class="fit">
-    <li>配置变更、任务完成、工单提醒需要实时通知前端或其他服务</li>
+    <li>审批结果、工单提醒、任务完成需要通知到某个用户或某个租户</li>
+    <li>用户不在线时消息不能丢，重要消息要确认处理过</li>
     <li>不想部署 MQTT，也不想自己写 WebSocket 服务、维护连接表</li>
     <li>多台网关、多个后端实例都要收到同一条消息</li>
   </ul>
 
-  <h3>最小配置：两条路由</h3>
+  <h3>先跑通：在线通知，两条路由</h3>
   <div class="split">
     <div class="code-window">
       <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml</div>
@@ -549,10 +551,44 @@ events.onmessage = e =&gt; reload(JSON.parse(e.data))</pre>
       </div>
     </div>
   </div>
-  <p>网关通过 NATS 把消息送到每个节点，推送、心跳和断线重连都在网关处理，业务后端仍是无状态 HTTP 服务。示例是在线通知；发布和订阅的鉴权请用 JWT、Forward Auth 等配置。需要逐条送达时启用 JetStream 离线消息。</p>
+  <p>网关通过 NATS 把消息送到每个节点，推送、心跳和断线重连都在网关处理，业务后端仍是无状态 HTTP 服务。上面的示例没有鉴权，只用来跑通；正式使用请按下面配置身份。</p>
+
+  <h3>只发给某个人，离线也能收到</h3>
+  <p>收件人写在主题里：发布方在正文中指定租户和用户，订阅方的租户和用户只取自网关验证过的 JWT。加上 <code>offline</code> 后，消息会保留到用户上线并确认。</p>
+  <div class="split">
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">按身份投递</span></div>
+<pre><span class="p">/notify</span>:            <span class="c"># 后端调用</span>
+  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">10.0.0.0/8</span>] }
+  <span class="k">publish</span>: <span class="s">notify.user.{body.tenant_id}.{body.user_id}</span>
+  <span class="k">offline</span>: <span class="s">true</span>
+<span class="p">/events</span>:            <span class="c"># 浏览器订阅</span>
+  <span class="k">auth</span>:
+    <span class="k">type</span>: <span class="s">jwt</span>
+    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span>
+    <span class="k">token_from</span>: [<span class="s">cookie:lg_token</span>]
+    <span class="k">subject_claim</span>: <span class="s">user_id</span>
+    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span>
+  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.tenant}.{auth.subscriber}</span>
+  <span class="k">offline</span>: <span class="s">auth.subscriber</span></pre>
+    </div>
+    <div class="code-window">
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>app.js<span class="label">可靠客户端</span></div>
+<pre><span class="k">import</span> { subscribeReliable } <span class="k">from</span> <span class="s">'./browser-client.js'</span>
+
+subscribeReliable({
+  url: <span class="s">'/events'</span>,
+  resync: () =&gt; reloadAll(),        <span class="c">// 连上先刷新</span>
+  handle: msg =&gt; showNotice(msg),   <span class="c">// 处理完自动确认</span>
+  onError: console.error
+})</pre>
+    </div>
+  </div>
+  <p>要发给整个租户，主题用 <code>notify.tenant.{auth.tenant}</code>；要发给所有人，用固定主题如 <code>notify.all</code>。离线消息从用户第一次订阅之后开始保留；同一用户同时只有一个离线订阅在线，多标签页都要收到时请用在线通知。</p>
 
   <h3>深入阅读</h3>
   <ul class="more">
+    <li><a href="notify.html"><span class="lvl l1">入门</span>企业通知能做什么：从简单到复杂</a></li>
     <li><a href="docs/zh-cn/user/09-advanced/event-notification.md"><span class="lvl l1">入门</span>事件通知指南</a></li>
     <li><a href="docs/zh-cn/nats_deployment_guide.md"><span class="lvl l1">入门</span>NATS 联动部署</a></li>
     <li><a href="docs/zh-cn/user/09-advanced/notify-jwt-integration.md"><span class="lvl l2">进阶</span>JWT 鉴权与限制</a></li>

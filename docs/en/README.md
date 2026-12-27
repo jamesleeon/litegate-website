@@ -55,7 +55,7 @@ Pick the scenario closest to your needs, adapt the "Start" pages to your own dom
 - Start: [Authentication overview](user/05-middleware/authentication.md) · [Basic Auth](user/05-middleware/basic-auth.md) · [IP restriction](user/05-middleware/ip-restriction.md) · [Rate limit](user/05-middleware/rate-limit.md)
 - More: [OIDC / OAuth2](user/05-middleware/oidc.md) · [authentik example](user/05-middleware/authentik.md) · [Single OAuth callback](user/09-advanced/oauth-single-callback.md) · [Forward Auth](user/05-middleware/forward-auth.md) · [Remote Auth](user/05-middleware/remote-auth.md) · [WAF](user/05-middleware/waf.md) · [Scan protection](user/05-middleware/scan-protection.md) · [CSRF](user/05-middleware/csrf.md) · [CORS](user/05-middleware/cors.md) · [Bandwidth](user/05-middleware/bandwidth.md) · [Compression](user/05-middleware/compression.md)
 
-### Real-time notifications
+### Business notifications: live push, offline catch-up, acknowledgment
 
 - Start: [Event notifications](user/09-advanced/event-notification.md) · [NATS integration deployment](nats_deployment_guide.md)
 - More: [JWT integration and limits](user/09-advanced/notify-jwt-integration.md) · [Durable events](user/04-actions/nats-events.md) · [NATS SSE](user/04-actions/nats-sse.md) · [NATS capabilities and responsibility boundaries](nats_capability_matrix.md)

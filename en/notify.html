@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>What business notifications can do · LiteGate</title>
+<meta name="description" content="From pages that update themselves to reaching one person, offline delivery, acknowledgment and multi-node deployment: see what LiteGate notifications can do in 6 levels, each a few lines more than the last.">
+<link rel="alternate" hreflang="zh-CN" href="../notify.html">
+<link rel="alternate" hreflang="en" href="notify.html">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../notify.css">
+<script>document.documentElement.classList.add("js")</script>
+<script src="../main.js" defer></script>
+<script src="../notify.js" defer></script>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><span class="brand-mark">L</span>LiteGate</a>
+    <button class="nav-toggle" type="button" aria-label="Menu" aria-expanded="false">☰</button>
+    <nav class="nav-links" aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="guide.html">Guide</a>
+      <a href="features.html">Features</a>
+      <a href="notify.html" aria-current="page">Notify</a>
+      <a href="ids.html">IDS</a>
+      <a href="ecosystem.html">Ecosystem</a>
+      <a href="../docs/en/">Docs</a>
+      <a href="../notify.html" data-lang-switch="zh">中文</a>
+      <a class="btn-sm" href="https://github.com/jamesleeon/LiteGate">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section class="page-hero">
+  <div class="wrap">
+    <p class="kicker">Business notifications · Notify</p>
+    <h1>Send one request, <em>and the right people know</em></h1>
+    <p class="lead">Send an HTTP POST when an approval comes through, a ticket is assigned or a report is ready. LiteGate routes the event by topic and verified identity. Enable JetStream and application acknowledgments for offline delivery.</p>
+  </div>
+</section>
+
+<div class="wrap guide-layout">
+
+<nav class="guide-toc" aria-label="On this page">
+  <p>Simple to advanced</p>
+  <ol>
+    <li><a href="#try">Try it</a></li>
+    <li><a href="#choose">Choose a level</a></li>
+    <li><a href="#level-1">1. Pages update themselves</a></li>
+    <li><a href="#level-2">2. Split by topic</a></li>
+    <li><a href="#level-3">3. One company only</a></li>
+    <li><a href="#level-4">4. One person only</a></li>
+    <li><a href="#level-5">5. Offline delivery</a></li>
+    <li><a href="#level-6">6. In production</a></li>
+    <li><a href="#more">What else it can do</a></li>
+    <li><a href="#limits">When not to use it</a></li>
+    <li><a href="#start">Get started</a></li>
+  </ol>
+</nav>
+
+<div class="guide-body">
+
+<section class="guide-section" id="try">
+  <h2>Try it</h2>
+  <p>Pick an option and press “Send” to see who receives it. Then take Alice offline, send again and compare.</p>
+  <div class="demo" data-notify-demo>
+    <div class="demo-modes" role="group" aria-label="How to send">
+      <button type="button" data-level="1" aria-pressed="true"><b>1</b>Everyone</button>
+      <button type="button" data-level="2" aria-pressed="false"><b>2</b>By topic</button>
+      <button type="button" data-level="3" aria-pressed="false"><b>3</b>By company</button>
+      <button type="button" data-level="4" aria-pressed="false"><b>4</b>One person</button>
+      <button type="button" data-level="5" aria-pressed="false"><b>5</b>Offline delivery</button>
+    </div>
+    <div class="demo-send">
+      <p>To <strong data-message>everyone: maintenance tonight at 22:00</strong></p>
+      <button type="button" class="btn btn-primary" data-send>Send</button>
+    </div>
+    <ul class="demo-people">
+      <li data-person="alice">
+        <div><strong>Alice</strong><small>acme · orders page</small></div>
+        <button type="button" class="demo-toggle" data-toggle aria-pressed="false">Take offline</button>
+        <p data-state>Waiting</p>
+      </li>
+      <li data-person="bob">
+        <div><strong>Bob</strong><small>acme · news page</small></div>
+        <p data-state>Waiting</p>
+      </li>
+      <li data-person="carol">
+        <div><strong>Carol</strong><small>globex · orders page</small></div>
+        <p data-state>Waiting</p>
+      </li>
+      <li data-person="guest">
+        <div><strong>Visitor</strong><small>not signed in · orders page</small></div>
+        <p data-state>Waiting</p>
+      </li>
+    </ul>
+    <p class="demo-note" data-live aria-live="polite"></p>
+    <script type="application/json" data-rules>{"sent": {"1": "everyone: maintenance tonight at 22:00", "2": "the orders topic: new order SO-1001", "3": "company acme: configuration updated", "4": "Alice at acme: leave approved", "5": "Alice at acme: contract about to expire"}, "no": {"topic": "No: not subscribed to orders", "tenant": "No: different company", "user": "No: addressed to someone else", "login": "Cannot connect: not signed in (401)"}, "rules": {"1": {}, "2": {"bob": "topic"}, "3": {"carol": "tenant", "guest": "login"}, "4": {"bob": "user", "carol": "tenant", "guest": "login"}, "5": {"bob": "user", "carol": "tenant", "guest": "login"}}, "text": {"waiting": "Waiting", "offline": "Offline", "missed": "Offline: missed this one", "held": "Offline: {n} saved", "got": "Received", "acked": "Received, handled, acknowledged", "caughtUp": "Caught up on {n}, all acknowledged", "stored": "The message is saved. Press “Bring back online” to see it arrive.", "count": "Received by {n} of 4.", "nobody": "Nobody received it: Alice was offline and the message is gone. Try option 5.", "goOffline": "Take offline", "goOnline": "Bring back online", "wentOffline": "Alice is offline. Send something now.", "nothingLost": "Alice received and acknowledged the messages saved in level 5.", "backOnline": "Alice is back online. The page first refreshes its current data."}}</script>
+  </div>
+  <p class="demo-caption">This demo runs inside the page and sends no real messages. Its rules match the configurations of levels 1 to 5.</p>
+  <noscript><p>The demo needs JavaScript. Without it, each level below still says who receives the message.</p></noscript>
+</section>
+
+<section class="guide-section" id="choose">
+  <h2>Which level fits your needs?</h2>
+  <div class="notify-flow">
+    <div>Backend<small>HTTP POST</small></div>
+    <div>LiteGate<small>Auth & routing</small></div>
+    <div>NATS<small>Fan-out or storage</small></div>
+    <ul><li>Browser · SSE</li><li>Service · SSE</li><li>Gateway plugin · live signals</li></ul>
+  </div>
+  <p>Use levels 1–4 if a refresh restores the current state. Choose level 5 to replay and acknowledge individual events, then level 6 to deploy multiple gateways.</p>
+  <div class="notify-choices">
+    <a href="#level-1"><b>01</b>Announcements</a>
+    <a href="#level-2"><b>02</b>Topic updates</a>
+    <a href="#level-3"><b>03</b>Tenant isolation</a>
+    <a href="#level-4"><b>04</b>Personal alerts</a>
+    <a href="#level-5"><b>05</b>Offline delivery</a>
+    <a href="#level-6"><b>06</b>Multiple gateways</a>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-1">
+  <p class="kicker">Level 1</p>
+  <h2>Open pages update themselves</h2>
+  <p>Your backend says so once and every open page receives it at once. Nobody has to press refresh.</p>
+  <h3>What you can do with it</h3>
+  <ul class="fit">
+    <li>Post announcements and maintenance notices</li>
+    <li>Refresh wallboards and dashboards when data changes</li>
+    <li>Show the result as soon as a background job finishes</li>
+  </ul>
+  <p class="who-gets"><strong>Who receives it</strong>Everyone with the page open. No sign-in is required, so keep sensitive information out.</p>
+  <p class="setup-note"><a href="#start">Connect NATS</a> first. Each level replaces the previous site file. Levels 1–5 accept local publishers only. For remote tests, allow the trusted backend IP. Serve the page on the same origin as <code>/events</code> and implement <code>reload()</code> and <code>show()</code> in your app.</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">site configuration</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln">  <span class="k">publish</span>: <span class="s">notify.all</span></span><span class="ln"><span class="p">/events</span>:</span><span class="ln">  <span class="k">subscribe</span>: <span class="s">notify.all</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">your backend sends one</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"type":"notice","text":"Maintenance tonight at 22:00"}'</pre>
+      </div>
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>app.js<span class="label">built into browsers, no library</span></div>
+<pre><span class="k">const</span> es = <span class="k">new</span> EventSource(<span class="s">'/events'</span>)
+es.onopen = () =&gt; reload()     <span class="c">// refresh once on connect</span>
+es.onmessage = e =&gt; show(JSON.parse(e.data))</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-2">
+  <p class="kicker">Level 2</p>
+  <h2>Each page gets only what it cares about</h2>
+  <p>Sort messages into topics. The orders page receives orders, the news page receives news.</p>
+  <h3>What you can do with it</h3>
+  <ul class="fit">
+    <li>A new order adds a row to the order list</li>
+    <li>A new reply bumps the badge on the ticket page</li>
+    <li>Pages do not receive each other's messages</li>
+  </ul>
+  <p class="who-gets"><strong>Who receives it</strong>Subscribers to the matching topic. Use <code>/events/orders</code> for orders and <code>/events/news</code> for news. Both endpoints are public. Topics alone do not restrict access.</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">Changes highlighted</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln new">  <span class="k">publish</span>: <span class="s">notify.topic.{body.topic}</span></span><span class="ln new"><span class="p">/events/orders</span>:</span><span class="ln new">  <span class="k">subscribe</span>: <span class="s">notify.topic.orders</span></span><span class="ln new"><span class="p">/events/news</span>:</span><span class="ln new">  <span class="k">subscribe</span>: <span class="s">notify.topic.news</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">your backend sends one</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"topic":"orders","type":"order.created","key":"SO-1001"}'</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-3">
+  <p class="kicker">Level 3</p>
+  <h2>Only people in the same company receive it</h2>
+  <p>Add sign-in. The gateway verifies the JWT your system already issues, and company B cannot receive company A's messages.</p>
+  <h3>What you can do with it</h3>
+  <ul class="fit">
+    <li>In a SaaS product, each customer sees only its own activity</li>
+    <li>When a company's settings change, all its open pages update together</li>
+  </ul>
+  <p class="who-gets"><strong>Who receives it</strong>Signed-in people in that tenant. Without sign-in the connection is refused (401), and changing URL parameters does not switch tenants.</p>
+  <p class="setup-note">Set <code>APP_JWT_SECRET</code>. Your login service must send a JWT with <code>user_id</code> and <code>tenant_id</code> in the <code>lg_token</code> cookie. Only trusted publishers should select tenants and users in the request body.</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">Changes highlighted</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln new">  <span class="k">publish</span>: <span class="s">notify.tenant.{body.tenant_id}</span></span><span class="ln new"><span class="p">/events</span>:</span><span class="ln new">  <span class="k">auth</span>:</span><span class="ln new">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln new">    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span></span><span class="ln new">    <span class="k">token_from</span>: <span class="s">[cookie:lg_token]</span></span><span class="ln new">    <span class="k">subject_claim</span>: <span class="s">user_id</span></span><span class="ln new">    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span></span><span class="ln new">  <span class="k">subscribe</span>: <span class="s">notify.tenant.{auth.tenant}</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">your backend sends one</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"tenant_id":"acme","type":"config.changed"}'</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-4">
+  <p class="kicker">Level 4</p>
+  <h2>Reach one specific person</h2>
+  <p>Put the user in the subject as well, and the message goes to that person alone.</p>
+  <h3>What you can do with it</h3>
+  <ul class="fit">
+    <li>“Your leave has been approved”</li>
+    <li>“A ticket has been assigned to you”</li>
+    <li>“Your exported report is ready to download”</li>
+  </ul>
+  <p class="who-gets"><strong>Who receives it</strong>Only the user you named. Someone who is offline misses the message; the next level fixes that.</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">Changes highlighted</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln new">  <span class="k">publish</span>: <span class="s">notify.user.{body.tenant_id}.{body.user_id}</span></span><span class="ln"><span class="p">/events</span>:</span><span class="ln">  <span class="k">auth</span>:</span><span class="ln">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln">    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span></span><span class="ln">    <span class="k">token_from</span>: <span class="s">[cookie:lg_token]</span></span><span class="ln">    <span class="k">subject_claim</span>: <span class="s">user_id</span></span><span class="ln">    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span></span><span class="ln new">  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.tenant}.{auth.subscriber}</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">your backend sends one</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"tenant_id":"acme","user_id":"alice","type":"leave.approved"}'</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-5">
+  <p class="kicker">Level 5</p>
+  <h2>Catch up after a disconnect</h2>
+  <p>Add one <code>offline</code> line to the publishing route and one to the subscribing route. Messages are kept while someone is away and delivered in order on return. The application acknowledges each one after handling it; anything unacknowledged is delivered again.</p>
+  <h3>What you can do with it</h3>
+  <ul class="fit">
+    <li>Approvals made after hours are there the next morning</li>
+    <li>Reminders that must not be missed, such as expiring contracts or overdue bills</li>
+    <li>Messages where you need to know the application really handled them</li>
+  </ul>
+  <p class="who-gets"><strong>Who receives it</strong>After the first successful subscription, the named user can recover missed events within the retention period (7 days by default). Earlier events are excluded. A new session takes over the previous session for the same identity.</p>
+  <p class="setup-note"><a href="../assets/notify/browser-client.js" download="browser-client.js">Download browser-client.js</a> next to <code>app.js</code> and load app.js with <code>type="module"</code>. Refresh current state on each connection. Handle repeat deliveries by event ID or version. Return a promise for async work so acknowledgment waits for success.</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">Changes highlighted</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln">  <span class="k">ip_restriction</span>: { <span class="k">allow_ips</span>: [<span class="s">127.0.0.1/32</span>] }</span><span class="ln">  <span class="k">publish</span>: <span class="s">notify.user.{body.tenant_id}.{body.user_id}</span></span><span class="ln new">  <span class="k">offline</span>: <span class="s">true</span></span><span class="ln"><span class="p">/events</span>:</span><span class="ln">  <span class="k">auth</span>:</span><span class="ln">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln">    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span></span><span class="ln">    <span class="k">token_from</span>: <span class="s">[cookie:lg_token]</span></span><span class="ln">    <span class="k">subject_claim</span>: <span class="s">user_id</span></span><span class="ln">    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span></span><span class="ln">  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.tenant}.{auth.subscriber}</span></span><span class="ln new">  <span class="k">offline</span>: <span class="s">auth.subscriber</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">your backend sends one</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Content-Type: application/json" \
+    -d '{"tenant_id":"acme","user_id":"alice","type":"contract.expiring"}'</pre>
+      </div>
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>app.js<span class="label">connects, reconnects and acknowledges for you</span></div>
+<pre><span class="k">import</span> { subscribeReliable } <span class="k">from</span> <span class="s">'./browser-client.js'</span>
+
+subscribeReliable({
+  url: <span class="s">'/events'</span>,
+  resync: () =&gt; reload(),      <span class="c">// refresh once on connect</span>
+  handle: msg =&gt; show(msg)     <span class="c">// acknowledged afterwards</span>
+})</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section level" id="level-6">
+  <p class="kicker">Level 6</p>
+  <h2>Run it in production</h2>
+  <p>Several gateways work together: publish through any of them and people connected to another still receive it. Publishing is authenticated too, so not just anyone can send.</p>
+  <h3>What you can do with it</h3>
+  <ul class="fit">
+    <li>Run several gateway nodes, so another carries on when one fails</li>
+    <li>Only backend services holding a publishing token can send</li>
+    <li>The NATS cluster keeps 3 copies of each message</li>
+  </ul>
+  <p class="who-gets"><strong>Who receives it</strong>The same as level 5, with more resilience and tighter security. <code>replicas: 3</code> needs a NATS cluster of at least 3 nodes; use 1 on a single server.</p>
+  <p class="setup-note caution"><strong>Upgrading from level 5?</strong> <code>replicas: 3</code> applies only to new streams. Inspect and adjust existing replicas with NATS tools. Share the ACK secret across all gateways. Set a separate <code>NOTIFY_PUBLISH_SECRET</code> and use a JWT with audience <code>litegate-notify</code> as <code>PUBLISH_TOKEN</code>. The example uses local HTTP. Use HTTPS for tokens in production.</p>
+  <div class="level-code">
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>sites/app.yaml<span class="label">Changes highlighted</span></div>
+<pre><span class="ln"><span class="k">site</span>: <span class="s">:18085</span></span><span class="ln new"><span class="k">notify</span>:</span><span class="ln new">  <span class="k">ack_secret_ref</span>: <span class="s">shared.notify_ack_secret</span></span><span class="ln new">  <span class="k">retention</span>: <span class="s">168h</span></span><span class="ln new">  <span class="k">replicas</span>: <span class="s">3</span></span><span class="ln"><span class="p">/notify</span>:</span><span class="ln new">  <span class="k">auth</span>:</span><span class="ln new">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln new">    <span class="k">secret</span>: <span class="s">env://NOTIFY_PUBLISH_SECRET</span></span><span class="ln new">    <span class="k">token_from</span>: <span class="s">[header]</span></span><span class="ln new">    <span class="k">audience</span>: <span class="s">[litegate-notify]</span></span><span class="ln">  <span class="k">publish</span>: <span class="s">notify.user.{body.tenant_id}.{body.user_id}</span></span><span class="ln">  <span class="k">offline</span>: <span class="s">true</span></span><span class="ln"><span class="p">/events</span>:</span><span class="ln">  <span class="k">auth</span>:</span><span class="ln">    <span class="k">type</span>: <span class="s">jwt</span></span><span class="ln">    <span class="k">secret</span>: <span class="s">env://APP_JWT_SECRET</span></span><span class="ln">    <span class="k">token_from</span>: <span class="s">[cookie:lg_token]</span></span><span class="ln">    <span class="k">subject_claim</span>: <span class="s">user_id</span></span><span class="ln">    <span class="k">tenant_claim</span>: <span class="s">tenant_id</span></span><span class="ln">  <span class="k">subscribe</span>: <span class="s">notify.user.{auth.tenant}.{auth.subscriber}</span></span><span class="ln">  <span class="k">offline</span>: <span class="s">auth.subscriber</span></span></pre>
+      </div>
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">your backend sends one</span></div>
+<pre><span class="t">$</span> curl -X POST http://127.0.0.1:18085/notify \
+    -H "Authorization: Bearer $PUBLISH_TOKEN" \
+    -H "Idempotency-Key: contract-88-expiring" \
+    -H "Content-Type: application/json" \
+    -d '{"tenant_id":"acme","user_id":"alice","type":"contract.expiring"}'</pre>
+      </div>
+  </div>
+</section>
+
+<section class="guide-section" id="more">
+  <h2>What else it can do</h2>
+  <p>Schedule messages, notify services and refresh plugin caches.</p>
+  <div class="grid grid-2">
+    <a class="card" href="../docs/en/nats_capability_matrix.md">
+      <h3>Schedule, delay, cancel</h3>
+      <p>“Remind them if unpaid after 30 minutes.” Delivered when due, cancelled once paid. Needs NATS 2.12 or later.</p>
+    </a>
+    <a class="card" href="../docs/en/user/09-advanced/event-notification.md">
+      <h3>Backend services can receive too</h3>
+      <p>When configuration changes, every Go service refreshes its local cache at once, without polling.</p>
+    </a>
+    <a class="card" href="../docs/en/user/09-advanced/event-notification.md">
+      <h3>So can the gateway itself</h3>
+      <p>When a tenant is suspended, a gateway plugin clears its cache right away and later requests are judged by the new state.</p>
+    </a>
+    <a class="card" href="../docs/en/user/04-actions/nats-events.md">
+      <h3>Deduplicate publish retries</h3>
+      <p>With offline publishing, reuse the same <code>Idempotency-Key</code> for retries. The default deduplication window is 10 minutes or the retention period, whichever is shorter. Consumers must still handle redelivery.</p>
+    </a>
+  </div>
+</section>
+
+<section class="guide-section" id="limits">
+  <h2>When not to use it</h2>
+  <ul class="limits">
+    <li><strong>Chat and collaborative editing</strong>: notifications go one way. When the browser sends data back often, WebSocket fits better, and LiteGate can proxy it.</li>
+    <li><strong>High-frequency data such as telemetry or market prices</strong>: reliable delivery sends the next message only after the previous one is acknowledged, so it does not suit many messages per second.</li>
+    <li><strong>Alerts after the page is closed</strong>: messages arrive only while a page is open. Mobile push, SMS and email need a separate integration.</li>
+  </ul>
+</section>
+
+<section class="guide-section" id="start">
+  <h2>Get started</h2>
+  <ol class="flow-steps">
+    <li><strong>Start NATS</strong><span>It carries messages between gateways and stores them, and is the only extra thing to deploy. From level 5 on it needs <code>-js</code>.</span></li>
+    <li><strong>Tell LiteGate how to connect</strong><span>Put the NATS address in the plugin configuration.</span></li>
+    <li><strong>Copy the <a href="#level-1">level 1 configuration</a></strong><span>Start LiteGate and run <code>curl -N http://127.0.0.1:18085/events</code> locally. Keep it open and send the example POST from another terminal.</span></li>
+  </ol>
+  <div class="level-code">
+      <div class="code-window terminal">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>terminal<span class="label">start NATS</span></div>
+<pre><span class="t">$</span> nats-server -js -sd ./nats-data</pre>
+      </div>
+      <div class="code-window">
+        <div class="code-head"><span class="dots"><i></i><i></i><i></i></span>plugin-config.yaml<span class="label">referenced by plugin_config.path in config.yaml</span></div>
+<pre><span class="k">plugins</span>:
+  <span class="k">nats</span>:
+    <span class="k">connections</span>:
+      <span class="k">default</span>: { <span class="k">servers</span>: <span class="s">"nats://127.0.0.1:4222"</span> }
+<span class="k">shared</span>:
+  <span class="k">notify_ack_secret</span>: <span class="s">"replace with a random value of 32+ bytes"</span>  <span class="c"># for level 6</span></pre>
+      </div>
+  </div>
+  <ul class="more">
+    <li><a href="../docs/en/user/09-advanced/event-notification.md"><span class="lvl l1">Start</span>Event notification guide: the full setup</a></li>
+    <li><a href="../docs/en/nats_deployment_guide.md"><span class="lvl l1">Start</span>Deploy NATS, including account permissions</a></li>
+    <li><a href="../docs/en/user/09-advanced/notify-jwt-integration.md"><span class="lvl l2">More</span>JWT sign-in and tenant isolation</a></li>
+    <li><a href="../docs/en/user/04-actions/nats-events.md"><span class="lvl l2">More</span>Offline messages and acknowledgment</a></li>
+  </ul>
+</section>
+
+</div>
+</div>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <a class="brand" href="index.html"><span class="brand-mark">L</span>LiteGate</a>
+      <p class="note">An HTTP / TCP gateway in a single binary. This site is served by LiteGate.</p>
+    </div>
+    <div>
+      <h4>Learn</h4>
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="features.html">All features</a></li>
+        <li><a href="notify.html">Business notifications</a></li>
+        <li><a href="ids.html">Multi-tenant IDS</a></li>
+        <li><a href="ecosystem.html">Lite ecosystem</a></li>
+        <li><a href="https://github.com/jamesleeon/LiteGate/blob/master/CHANGELOG.md">Changelog</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Docs</h4>
+      <ul>
+        <li><a href="../docs/en/">Docs home</a></li>
+        <li><a href="../docs/en/user/cookbook/README.md">Cookbook</a></li>
+        <li><a href="../docs/en/user/11-troubleshooting/faq.md">FAQ</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Community</h4>
+      <ul>
+        <li><a href="https://github.com/jamesleeon/LiteGate">GitHub</a></li>
+        <li><a href="https://github.com/jamesleeon/LiteGate/issues">Issues</a></li>
+        <li><a href="../notify.html" data-lang-switch="zh">中文</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

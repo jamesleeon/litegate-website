@@ -1,6 +1,58 @@
-# 事件通知：NATS + LiteGate 通知体系
+# 事件通知（Notify）：一条 HTTP POST，通知到该收到的人
 
-适用于这些场景：异步任务处理完要通知页面、列表和角标要实时刷新、配置变更要通知到各个服务、一个服务的状态变化要提醒另一个服务、租户被关闭后网关插件要立即丢掉缓存。
+审批结果、工单提醒、任务完成、配置变更，几乎每个企业应用都要通知用户。以前通常用 MQTT 或 WebSocket 自己搭一套，还要管连接、离线消息和权限。LiteGate 把这些放进网关：业务系统发一条 HTTP POST，网关负责送到该收到的人。
+
+**什么时候收到，要不要确认：**
+
+| 需求 | 怎么配 | 效果 |
+|---|---|---|
+| 在线提醒，漏了重新查询即可 | 不写 `offline` | 在线立即收到；离线期间的不补发，每次连上先刷新当前状态 |
+| 离线也不能丢，处理完要确认 | 发布 `offline: true`，订阅 `offline: auth.subscriber` | 默认保留 7 天，上线后按顺序补收；应用确认后才投递下一条，未确认的会重投 |
+
+**谁能收到**由主题决定。订阅方的 `{auth.tenant}`、`{auth.subscriber}` 只取自网关验证过的身份，客户端改参数没有用：
+
+| 发给谁 | 发布 | 订阅 |
+|---|---|---|
+| 某个用户 | `notify.user.{body.tenant_id}.{body.user_id}` | `notify.user.{auth.tenant}.{auth.subscriber}` |
+| 整个租户 | `notify.tenant.{body.tenant_id}` | `notify.tenant.{auth.tenant}` |
+| 所有登录用户 | `notify.all` | `notify.all` |
+
+离线投递到某个用户的完整配置：
+
+```yaml
+site: https://app.example.com
+/notify:                                  # 业务后端调用，只对内网开放
+  ip_restriction: { allow_ips: [10.0.0.0/8] }
+  publish: notify.user.{body.tenant_id}.{body.user_id}
+  offline: true
+/events:                                  # 浏览器订阅，用业务已有的 JWT 识别身份
+  auth:
+    type: jwt
+    secret: env://APP_JWT_SECRET
+    token_from: [cookie:lg_token]
+    subject_claim: user_id
+    tenant_claim: tenant_id
+  subscribe: notify.user.{auth.tenant}.{auth.subscriber}
+  offline: auth.subscriber
+```
+
+```bash
+curl -X POST https://app.example.com/notify -H "Content-Type: application/json" \
+  -d '{"tenant_id":"acme","user_id":"u1","type":"order.approved","key":"SO-1001"}'
+```
+
+浏览器端使用 [browser-client.js](../../../../examples/nats-events/browser-client.js)，Go 服务使用 `pkg/eventclient`，连接、重连和确认都已处理。前提是部署一个 NATS 服务，离线消息还需要开启 JetStream，见 [NATS 部署指南](../../nats_deployment_guide.md)。
+
+用离线投递前要知道：
+
+- **从第一次订阅之后开始保留。** 用户从未订阅过时，之前发给他的消息不会补发。
+- **同一用户同时只有一个离线订阅在线。** 新标签页会接管旧标签页。每个标签页都要收到时，用在线通知。
+- **消息可能重复，处理要幂等。** 收到后还没确认就断开的消息，要等 `ack_wait`（默认 1 分钟）到期才重投，期间后面的消息也会等待。
+- **多个网关节点要共用确认密钥。** 用 `notify.ack_secret_ref` 指向同一个密钥，否则确认请求落到另一个节点会返回 403，配置见 [Notify 与业务 JWT 接入](./notify-jwt-integration.md#2-同源浏览器多租户可靠订阅)。
+- **适合业务通知，不适合高频消息。** 每个用户逐条确认，吞吐受网络往返限制；聊天、设备遥测这类双向或高频场景仍应使用专门的方案。
+- **发布权限由你控制。** 能调用发布接口的人就能指定收件人，发布路由只应对可信的后端开放。
+
+离线投递的细节见[可靠事件通知](../04-actions/nats-events.md)，JWT 和租户隔离见 [Notify 与业务 JWT 接入](./notify-jwt-integration.md)。下文以**在线通知**为主，介绍设计约定、完整接入步骤和迁移方法。
 
 一条通知可以有两类消费方：
 
@@ -185,9 +237,6 @@ site: app.example.com
 | 登录成功 | 写 Cookie |
 | 令牌续签（例如在响应头里下发新令牌的滑动续签） | **同一个响应里**重新写 Cookie。只更新前端 localStorage 不够：业务接口还能用，订阅重连却会一直 401 |
 | 退出登录 | 写一个立即过期的同名 Cookie（`Max-Age=0`）。HttpOnly Cookie 只能由服务端清除，前端脚本删不掉 |
-
-```go
-http.SetCookie(w, &http.Cookie{
 
 ```go
 http.SetCookie(w, &http.Cookie{
